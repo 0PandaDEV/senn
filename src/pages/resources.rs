@@ -17,7 +17,7 @@ use crate::{
     },
     composables::use_host::{Host, load},
     layouts::shell::shell,
-    proto::{ImageRow, NetworkRow, Op, ResourceKind, VolumeRow},
+    proto::{ImageRow, NetworkRow, ResourceKind, VolumeRow},
     server::utils::{
         format::{ago, bytes, short_id},
         hub, state,
@@ -31,7 +31,7 @@ async fn list<T: serde::de::DeserializeOwned>(
     if !host.online {
         return Err("This agent is offline.".into());
     }
-    let value = hub::request(&host.record.id, Op::Resources { kind }).await?;
+    let value = hub::resources(&host.record.id, kind).await?;
     serde_json::from_value(value)
         .map_err(|_| "Update the agent on this host to manage this.".into())
 }

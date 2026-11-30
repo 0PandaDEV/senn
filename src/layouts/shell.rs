@@ -41,14 +41,7 @@ pub async fn shell(
         .find(|a| a.id == current)
         .map(|a| a.name.clone())
         .unwrap_or_default();
-    let counts = if current.is_empty() || !hub::online(&current) {
-        None
-    } else {
-        hub::host_state(&current)
-            .await
-            .ok()
-            .map(|s| (s.stacks.len(), s.containers.len()))
-    };
+    let counts = hub::peek(&current).map(|s| (s.stacks.len(), s.containers.len()));
     let tabs: [(&str, &str, Icon, Option<usize>); 7] = [
         ("stacks", "Stacks", Icon::Layers, counts.map(|c| c.0)),
         ("containers", "Containers", Icon::Box, counts.map(|c| c.1)),

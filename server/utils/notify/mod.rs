@@ -287,7 +287,7 @@ async fn on_hub(agent: String, kind: String, data: Value) {
             }
         }
         "updates" => {
-            let Ok(st) = hub::host_state(&agent).await else {
+            let Ok(st) = hub::fresh_state(&agent).await else {
                 return;
             };
             let available: Vec<String> = st.pending_images();

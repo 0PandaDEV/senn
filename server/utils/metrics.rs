@@ -452,6 +452,17 @@ fn render(t: &Tick) -> String {
 }
 
 async fn run(url: String, mut rx: mpsc::UnboundedReceiver<Raw>) {
+    let (tx, parts) = mpsc::unbounded_channel();
+    tokio::spawn(store(url, parts));
+    while let Some(raw) = rx.recv().await {
+        if let Some(tick) = build(raw) {
+            let _ = tx.send(render(&tick));
+            let _ = SAMPLES.send(Arc::new(tick));
+        }
+    }
+}
+
+async fn store(url: String, mut rx: mpsc::UnboundedReceiver<String>) {
     let endpoint = format!("{url}/api/v1/import/prometheus");
     let mut queue: VecDeque<(Instant, String)> = VecDeque::new();
     let mut flush = tokio::time::interval(Duration::from_secs(1));
@@ -462,12 +473,9 @@ async fn run(url: String, mut rx: mpsc::UnboundedReceiver<Raw>) {
     tracing::info!("metrics storage at {url}");
     loop {
         tokio::select! {
-            raw = rx.recv() => {
-                let Some(raw) = raw else { break };
-                if let Some(tick) = build(raw) {
-                    queue.push_back((Instant::now(), render(&tick)));
-                    let _ = SAMPLES.send(Arc::new(tick));
-                }
+            part = rx.recv() => {
+                let Some(part) = part else { break };
+                queue.push_back((Instant::now(), part));
             }
             _ = flush.tick() => {
                 let mut dropped = 0;

@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, LazyLock, Mutex, RwLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use topcoat::router::content::websocket::{Message, WebSocket};
 
-use crate::proto::{AgentConfig, FromAgent, HostState, Op, ToAgent};
+use crate::proto::{AgentConfig, FromAgent, HostState, Op, ResourceKind, ToAgent};
 
 use super::{
     metrics,
@@ -41,7 +41,36 @@ struct Conn {
     tx: mpsc::UnboundedSender<ToAgent>,
     pending: Mutex<HashMap<u64, Pending>>,
     next: AtomicU64,
-    cache: Mutex<Option<(Instant, HostState)>>,
+    cache: Mutex<Cache>,
+    fetching: tokio::sync::Mutex<()>,
+    refreshing: AtomicBool,
+    resources: Mutex<HashMap<ResourceKind, (Instant, Value)>>,
+    resources_version: AtomicU64,
+    resources_refreshing: AtomicBool,
+}
+
+const MAX_AGE: Duration = Duration::from_secs(30);
+const SETTLE: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct Cache {
+    state: Option<(Instant, HostState)>,
+    version: u64,
+    clean: u64,
+}
+
+impl Cache {
+    fn dirty(&self) -> bool {
+        self.version != self.clean
+    }
+
+    fn stale(&self) -> bool {
+        self.dirty()
+            || self
+                .state
+                .as_ref()
+                .is_none_or(|(at, _)| at.elapsed() >= MAX_AGE)
+    }
 }
 
 static CONNS: LazyLock<RwLock<HashMap<String, Arc<Conn>>>> = LazyLock::new(Default::default);
@@ -71,7 +100,7 @@ pub fn online(id: &str) -> bool {
 pub fn push_config(id: &str, config: AgentConfig) {
     if let Some(c) = conn(id) {
         let _ = c.tx.send(ToAgent::Config { config });
-        *c.cache.lock().expect("cache lock") = None;
+        invalidate(&c, id);
     }
 }
 
@@ -79,16 +108,187 @@ pub fn disconnect(id: &str) {
     CONNS.write().expect("hub lock").remove(id);
 }
 
+fn mutates(op: &Op) -> bool {
+    !matches!(
+        op,
+        Op::State
+            | Op::Resources { .. }
+            | Op::ListDir { .. }
+            | Op::ReadFile { .. }
+            | Op::ReadTree { .. }
+    )
+}
+
 pub async fn request(id: &str, op: Op) -> Result<Value, String> {
-    let result = request_inner(id, op).await;
-    if let Some(c) = conn(id) {
-        *c.cache.lock().expect("cache lock") = None;
+    let c = conn(id).ok_or("agent is offline")?;
+    let mutating = mutates(&op);
+    let result = call(&c, op).await;
+    if mutating {
+        settle(c, id.to_string()).await;
     }
     result
 }
 
-async fn request_inner(id: &str, op: Op) -> Result<Value, String> {
+async fn settle(c: Arc<Conn>, id: String) {
+    mark(&c);
+    let task = tokio::spawn(async move {
+        let _ = futures::join!(fetch(&c, &id), update_resources(&c, &id));
+    });
+    let _ = tokio::time::timeout(SETTLE, task).await;
+}
+
+fn mark(c: &Conn) {
+    c.cache.lock().expect("cache lock").version += 1;
+    c.resources_version.fetch_add(1, Ordering::SeqCst);
+}
+
+fn invalidate(c: &Arc<Conn>, id: &str) {
+    mark(c);
+    refresh(c.clone(), id.to_string());
+    refresh_resources(c.clone(), id.to_string());
+}
+
+fn shape(state: &HostState) -> HostState {
+    let mut state = state.clone();
+    state.host = None;
+    for c in &mut state.containers {
+        c.cpu = None;
+        c.mem = None;
+        c.mem_limit = None;
+        c.net_rx = None;
+        c.net_tx = None;
+        c.io_read = None;
+        c.io_write = None;
+    }
+    state
+}
+
+async fn fetch(c: &Conn, id: &str) -> Result<HostState, String> {
+    let _guard = c.fetching.lock().await;
+    let version = {
+        let cache = c.cache.lock().expect("cache lock");
+        if !cache.stale()
+            && let Some((_, state)) = &cache.state
+        {
+            return Ok(state.clone());
+        }
+        cache.version
+    };
+    let value = call(c, Op::State).await?;
+    let state: HostState = serde_json::from_value(value).map_err(|e| e.to_string())?;
+    let changed = {
+        let mut cache = c.cache.lock().expect("cache lock");
+        let changed = cache.state.as_ref().is_some_and(|(_, old)| {
+            serde_json::to_value(shape(old)).ok() != serde_json::to_value(shape(&state)).ok()
+        });
+        cache.state = Some((Instant::now(), state.clone()));
+        cache.clean = version;
+        changed
+    };
+    if changed {
+        metrics::invalidate(id);
+        emit(id, "state", Value::Null);
+    }
+    Ok(state)
+}
+
+fn refresh(c: Arc<Conn>, id: String) {
+    if c.refreshing.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async move {
+        let ok = loop {
+            if fetch(&c, &id).await.is_err() {
+                break false;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if !c.cache.lock().expect("cache lock").dirty() {
+                break true;
+            }
+        };
+        c.refreshing.store(false, Ordering::SeqCst);
+        if ok && c.cache.lock().expect("cache lock").dirty() {
+            refresh(c, id);
+        }
+    });
+}
+
+async fn fetch_resource(c: &Conn, id: &str, kind: ResourceKind) -> Result<Value, String> {
+    let value = call(c, Op::Resources { kind }).await?;
+    let old = c
+        .resources
+        .lock()
+        .expect("resources lock")
+        .insert(kind, (Instant::now(), value.clone()));
+    if old.is_some_and(|(_, old)| old != value) {
+        emit(id, "state", Value::Null);
+    }
+    Ok(value)
+}
+
+async fn update_resources(c: &Conn, id: &str) {
+    let kinds: Vec<ResourceKind> = c
+        .resources
+        .lock()
+        .expect("resources lock")
+        .keys()
+        .copied()
+        .collect();
+    for kind in kinds {
+        let _ = fetch_resource(c, id, kind).await;
+    }
+}
+
+fn refresh_resources(c: Arc<Conn>, id: String) {
+    if c.resources_refreshing.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tokio::spawn(async move {
+        loop {
+            let version = c.resources_version.load(Ordering::SeqCst);
+            update_resources(&c, &id).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if c.resources_version.load(Ordering::SeqCst) == version {
+                break;
+            }
+        }
+        c.resources_refreshing.store(false, Ordering::SeqCst);
+    });
+}
+
+fn warm(c: Arc<Conn>, id: String) {
+    refresh(c.clone(), id.clone());
+    tokio::spawn(async move {
+        for kind in [
+            ResourceKind::Image,
+            ResourceKind::Volume,
+            ResourceKind::Network,
+        ] {
+            let _ = fetch_resource(&c, &id, kind).await;
+        }
+    });
+}
+
+pub async fn resources(id: &str, kind: ResourceKind) -> Result<Value, String> {
     let c = conn(id).ok_or("agent is offline")?;
+    let cached = c
+        .resources
+        .lock()
+        .expect("resources lock")
+        .get(&kind)
+        .cloned();
+    match cached {
+        Some((at, value)) => {
+            if at.elapsed() >= MAX_AGE {
+                refresh_resources(c, id.to_string());
+            }
+            Ok(value)
+        }
+        None => fetch_resource(&c, id, kind).await,
+    }
+}
+
+async fn call(c: &Conn, op: Op) -> Result<Value, String> {
     let req_id = c.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
     c.pending
@@ -147,17 +347,33 @@ pub fn open_stream(id: &str, op: Op, cancel_on_drop: bool) -> Result<StreamHandl
     })
 }
 
-pub async fn host_state(id: &str) -> Result<HostState, String> {
-    let c = conn(id).ok_or("agent is offline")?;
-    if let Some((at, state)) = c.cache.lock().expect("cache lock").as_ref()
-        && at.elapsed() < Duration::from_secs(30)
-    {
-        return Ok(state.clone());
+fn cached(c: &Conn) -> Option<(HostState, bool)> {
+    let cache = c.cache.lock().expect("cache lock");
+    let stale = cache.stale();
+    cache.state.as_ref().map(|(_, s)| (s.clone(), stale))
+}
+
+pub fn peek(id: &str) -> Option<HostState> {
+    let c = conn(id)?;
+    let (state, stale) = cached(&c)?;
+    if stale {
+        refresh(c, id.to_string());
     }
-    let value = request(id, Op::State).await?;
-    let state: HostState = serde_json::from_value(value).map_err(|e| e.to_string())?;
-    *c.cache.lock().expect("cache lock") = Some((Instant::now(), state.clone()));
-    Ok(state)
+    Some(state)
+}
+
+pub async fn host_state(id: &str) -> Result<HostState, String> {
+    if let Some(state) = peek(id) {
+        return Ok(state);
+    }
+    let c = conn(id).ok_or("agent is offline")?;
+    fetch(&c, id).await
+}
+
+pub async fn fresh_state(id: &str) -> Result<HostState, String> {
+    let c = conn(id).ok_or("agent is offline")?;
+    c.cache.lock().expect("cache lock").version += 1;
+    fetch(&c, id).await
 }
 
 #[derive(serde::Deserialize)]
@@ -191,7 +407,7 @@ pub struct Stats {
 
 fn patch_stats(conn: &Conn, stats: &Stats) {
     let mut cache = conn.cache.lock().expect("cache lock");
-    let Some((_, state)) = cache.as_mut() else {
+    let Some((_, state)) = cache.state.as_mut() else {
         return;
     };
     state.host = stats.host.clone();
@@ -218,6 +434,13 @@ fn patch_stats(conn: &Conn, stats: &Stats) {
     }
 }
 
+fn noise(kind: &str, data: &Value) -> bool {
+    kind == "docker"
+        && data["action"]
+            .as_str()
+            .is_some_and(|a| a.starts_with("exec_"))
+}
+
 pub async fn serve(agent_id: String, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut outbox) = mpsc::unbounded_channel::<ToAgent>();
@@ -227,7 +450,15 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
         tx,
         pending: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
-        cache: Mutex::new(None),
+        cache: Mutex::new(Cache {
+            version: 1,
+            ..Default::default()
+        }),
+        fetching: Default::default(),
+        refreshing: AtomicBool::new(false),
+        resources: Default::default(),
+        resources_version: AtomicU64::new(0),
+        resources_refreshing: AtomicBool::new(false),
     });
 
     let writer = tokio::spawn(async move {
@@ -289,6 +520,7 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                 hello = true;
                 tracing::info!("agent {} ({}) connected", record.name, agent_id);
                 emit(&agent_id, "online", Value::Null);
+                warm(connection.clone(), agent_id.clone());
             }
             _ if !hello => break,
             FromAgent::Res {
@@ -342,8 +574,7 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                     }
                     None => {}
                 }
-                *connection.cache.lock().expect("cache lock") = None;
-                metrics::invalidate(&agent_id);
+                invalidate(&connection, &agent_id);
                 emit(&agent_id, "docker", Value::Null);
             }
             FromAgent::Event { kind, data } => {
@@ -355,9 +586,8 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                         metrics::ingest(&agent_id, stats);
                     }
                     emit(&agent_id, &kind, host);
-                } else {
-                    *connection.cache.lock().expect("cache lock") = None;
-                    metrics::invalidate(&agent_id);
+                } else if !noise(&kind, &data) {
+                    invalidate(&connection, &agent_id);
                     emit(&agent_id, &kind, data);
                 }
             }
