@@ -1,6 +1,6 @@
 const SELECTOR = ".logs, .files, .env-file, .log-picker";
 const MOBILE = matchMedia("(max-width: 860px)");
-const BOTTOM = () => (MOBILE.matches ? 8 : 16);
+const BOTTOM = () => (MOBILE.matches ? 16 : 24);
 
 const probe = document.createElement("div");
 probe.style.cssText = "position:fixed;top:0;width:0;height:100lvh;visibility:hidden;pointer-events:none";

@@ -269,10 +269,11 @@
 .main {
   min-width: 0;
   padding: var(--space-16);
+  padding-bottom: calc(var(--space-16) + var(--space-8));
 
   @media (max-width: 860px) {
     padding: var(--space-8);
-    padding-bottom: calc(var(--space-8) + var(--safe-b));
+    padding-bottom: calc(var(--space-16) + var(--safe-b));
   }
 
   > div,
@@ -427,6 +428,11 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
     gap: var(--space-16);
+
+    @media (max-width: 860px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--space-8);
+    }
   }
 
   .stat-tile {
