@@ -14,13 +14,22 @@ const SELECTOR = [
   "pre.code",
 ].join(", ");
 
+const OVERLAY_BAR = 14;
+
 const tracked = new WeakMap<HTMLElement, boolean>();
 const dirty = new Set<HTMLElement>();
 let queued = false;
 
 function measure(el: HTMLElement) {
+  const style = getComputedStyle(el);
+  const barW = el.offsetWidth - el.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+  const barH = el.offsetHeight - el.clientHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
   const x = el.scrollWidth - el.clientWidth > 1;
   const y = el.scrollHeight - el.clientHeight > 1;
+  const hidden = style.scrollbarWidth === "none";
+  const strip = (scrolls: boolean, size: number) => (hidden ? 0 : Math.max(Math.round(size), scrolls ? OVERLAY_BAR : 0));
+  el.style.setProperty("--bar-w", `${strip(y, barW)}px`);
+  el.style.setProperty("--bar-h", `${strip(x, barH)}px`);
   el.toggleAttribute("data-fade-on", x || y);
   el.toggleAttribute("data-fade-l", x && el.scrollLeft > 1);
   el.toggleAttribute("data-fade-r", x && el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
