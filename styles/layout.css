@@ -131,7 +131,7 @@
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-8);
-  font-size: 1.0625rem;
+  font-size: var(--text-md);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--accent);
@@ -195,7 +195,7 @@
     .num {
       flex: none;
       font-weight: 400;
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
       color: var(--text-muted);
     }
 
@@ -247,7 +247,7 @@
 
   .label {
     padding: var(--space-8);
-    font-size: 0.6875rem;
+    font-size: var(--text-sm);
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--text-muted);
@@ -256,7 +256,7 @@
   .hint {
     padding: var(--space-8);
     color: var(--text-muted);
-    font-size: 0.75rem;
+    font-size: var(--text-sm);
   }
 
   .indicator {
@@ -322,7 +322,7 @@
 
     .sub {
       color: var(--text-muted);
-      font-size: 0.8125rem;
+      font-size: var(--text-md);
       max-width: 62ch;
     }
 
@@ -367,7 +367,7 @@
         color: var(--background);
         border-radius: calc(6px * var(--k));
         padding: 0 var(--space-4);
-        font-size: 0.6875rem;
+        font-size: var(--text-sm);
         line-height: 16px;
       }
     }
@@ -439,19 +439,19 @@
     border-radius: calc(6px * var(--k));
 
     span {
-      font-size: 0.6875rem;
+      font-size: var(--text-sm);
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: var(--text-muted);
     }
 
     b {
-      font-size: 1.5rem;
+      font-size: var(--text-lg);
       font-weight: 600;
       font-variant-numeric: tabular-nums;
 
       small {
-        font-size: 0.75rem;
+        font-size: var(--text-sm);
         font-weight: 400;
         color: var(--text-muted);
       }
@@ -497,21 +497,21 @@
     }
 
     .host-uptime {
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
       color: var(--text-muted);
     }
 
     .host-sub {
       padding-top: var(--space-16);
       border-top: 1px solid var(--border);
-      font-size: 0.6875rem;
+      font-size: var(--text-sm);
       color: var(--text-muted);
     }
 
     .host-label,
     .meter-head span,
     .io dt {
-      font-size: 0.6875rem;
+      font-size: var(--text-sm);
       text-transform: uppercase;
       letter-spacing: 0.06em;
       color: var(--text-muted);
@@ -539,7 +539,7 @@
       }
 
       .meter-sub {
-        font-size: 0.6875rem;
+        font-size: var(--text-sm);
         color: var(--text-muted);
         white-space: nowrap;
         overflow-x: clip;
@@ -615,7 +615,7 @@
           display: block;
           overflow-x: clip;
           text-overflow: ellipsis;
-          font-size: 0.6875rem;
+          font-size: var(--text-sm);
           color: var(--text-muted);
         }
       }
@@ -627,19 +627,19 @@
       gap: var(--space-32);
 
       dt {
-        font-size: 0.6875rem;
+        font-size: var(--text-sm);
         text-transform: uppercase;
         letter-spacing: 0.06em;
         color: var(--text-muted);
       }
 
       dd {
-        font-size: 1.25rem;
+        font-size: var(--text-lg);
         font-weight: 600;
         font-variant-numeric: tabular-nums;
 
         small {
-          font-size: 0.75rem;
+          font-size: var(--text-sm);
           color: var(--text-muted);
           font-weight: 400;
         }
@@ -663,7 +663,7 @@
 
     h2 {
       color: var(--text);
-      font-size: 1.0625rem;
+      font-size: var(--text-md);
     }
 
     p {
@@ -689,7 +689,7 @@
 
     pre {
       white-space: pre-wrap;
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
     }
 
     a {
@@ -755,7 +755,7 @@
 
   .num {
     color: var(--text-muted);
-    font-size: 0.75rem;
+    font-size: var(--text-sm);
   }
 
   .shell .topbar & {
@@ -822,7 +822,7 @@
 
     h2 {
       flex: 1;
-      font-size: 0.875rem;
+      font-size: var(--text-md);
     }
   }
 
@@ -910,7 +910,7 @@
     overflow-anchor: none;
     padding: var(--space-16);
     color: var(--text-secondary);
-    font-size: 0.78125rem;
+    font-size: var(--text-sm);
     white-space: pre-wrap;
     word-break: break-word;
 
@@ -968,13 +968,13 @@
   object-fit: cover;
   background: color-mix(in srgb, var(--accent) 22%, var(--element-hover));
   color: var(--text);
-  font-size: 0.6875rem;
+  font-size: var(--text-sm);
   font-weight: 600;
 
   &.large {
     width: 64px;
     height: 64px;
-    font-size: 1.25rem;
+    font-size: var(--text-lg);
   }
 }
 

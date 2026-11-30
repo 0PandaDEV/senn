@@ -4,7 +4,7 @@ export type Line = { id: string; label: string; color: string; points: Point[]; 
 export type Span = { from: number; to: number; step: number };
 export type ChartOptions = { title: string; unit: Unit; log?: boolean };
 
-const FONT = '11px "Commit Mono", ui-monospace, monospace';
+const font = () => `${0.75 * parseFloat(getComputedStyle(document.documentElement).fontSize)}px "Commit Mono", ui-monospace, monospace`;
 const PAD = { top: 10, right: 12, bottom: 28 };
 const GUTTER = 72;
 const X_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 1209600, 2592000];
@@ -531,7 +531,7 @@ export class Chart {
     const grid = style.getPropertyValue("--grid").trim() || "rgb(255 255 255 / 7%)";
     const text = style.getPropertyValue("--text").trim() || "#ebe9e7";
     ctx.clearRect(0, 0, w, h);
-    ctx.font = FONT;
+    ctx.font = font();
 
     const { from, to, step } = this.span;
     const visible = this.lines.filter((l) => !l.hidden);

@@ -122,7 +122,7 @@
       align-items: center;
       gap: var(--space-8);
       min-width: 0;
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
       color: var(--text-secondary);
 
       i {
@@ -141,7 +141,7 @@
     }
 
     b {
-      font-size: 1rem;
+      font-size: var(--text-md);
       font-weight: 600;
       font-variant-numeric: tabular-nums;
     }
@@ -151,14 +151,14 @@
       grid-template-columns: repeat(3, auto);
       justify-content: space-between;
       gap: var(--space-16);
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
       font-variant-numeric: tabular-nums;
       color: var(--text-secondary);
       white-space: nowrap;
 
       small {
         display: block;
-        font-size: 0.6875rem;
+        font-size: var(--text-sm);
         color: var(--text-muted);
       }
     }
@@ -205,7 +205,7 @@
     border: 1px solid var(--border-hover);
     border-radius: calc(4px * var(--k));
     max-width: calc(100% - 8px);
-    font-size: 0.6875rem;
+    font-size: var(--text-sm);
     pointer-events: none;
     white-space: nowrap;
 
@@ -398,7 +398,7 @@
   }
 
   h4 {
-    font-size: 0.75rem;
+    font-size: var(--text-sm);
     font-weight: 600;
     color: var(--text-secondary);
   }
@@ -409,7 +409,7 @@
     gap: var(--space-4);
 
     label {
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
       color: var(--text-muted);
     }
   }
@@ -450,7 +450,7 @@
 
   .tp-note {
     min-height: 0;
-    font-size: 0.6875rem;
+    font-size: var(--text-sm);
     color: var(--bad);
 
     &:empty {
@@ -487,7 +487,7 @@
   .tp-zone {
     padding-top: var(--space-16);
     border-top: 1px solid var(--border);
-    font-size: 0.6875rem;
+    font-size: var(--text-sm);
 
     b {
       font-weight: 500;
@@ -612,7 +612,7 @@
 
   .dp-week span {
     text-align: center;
-    font-size: 0.6875rem;
+    font-size: var(--text-sm);
     color: var(--text-muted);
   }
 
@@ -622,7 +622,7 @@
     border-radius: calc(6px * var(--k));
     background: none;
     color: var(--text);
-    font-size: 0.75rem;
+    font-size: var(--text-sm);
     font-variant-numeric: tabular-nums;
     cursor: pointer;
 
@@ -656,7 +656,7 @@
 
     span {
       flex: 1;
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
     }
 
     input {
@@ -703,7 +703,7 @@
   padding-top: var(--space-8);
   padding-bottom: var(--space-4);
   border-bottom: 1px solid var(--border);
-  font-size: 0.6875rem;
+  font-size: var(--text-sm);
   font-weight: 400;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -716,11 +716,11 @@
 
 .metrics .chart {
   .chart-scale {
-    font-size: 0.75rem;
+    font-size: var(--text-sm);
   }
 
   .chart-empty {
-    font-size: 0.75rem;
+    font-size: var(--text-sm);
   }
 
   &.no-data {
@@ -740,7 +740,7 @@
 
     h3 {
       color: var(--text-secondary);
-      font-size: 0.875rem;
+      font-size: var(--text-md);
       font-weight: 500;
     }
 

@@ -28,7 +28,7 @@
     .logs-status {
       flex: 1;
       text-align: right;
-      font-size: 0.75rem;
+      font-size: var(--text-sm);
     }
   }
 
@@ -37,7 +37,7 @@
     overflow: auto;
     padding: var(--space-8);
     padding-bottom: calc(var(--space-8) + var(--fit-pad, 0px));
-    font-size: 0.78125rem;
+    font-size: var(--text-sm);
     line-height: 1.55;
     outline: none;
 
@@ -118,7 +118,7 @@
             min-width: 5ch;
             color: var(--text-muted);
             text-transform: uppercase;
-            font-size: 0.6875rem;
+            font-size: var(--text-sm);
             letter-spacing: 0.04em;
 
             &.err {
@@ -193,7 +193,7 @@
 
       .time,
       .source {
-        font-size: 0.6875rem;
+        font-size: var(--text-sm);
         line-height: 16px;
       }
 
