@@ -95,7 +95,7 @@ async fn sample_one(
         .one_shot(true)
         .build();
     let mut stream = std::pin::pin!(docker.stats(&id, Some(options)));
-    let stats = tokio::time::timeout(std::time::Duration::from_secs(8), stream.next())
+    let stats = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
         .await
         .map_err(|_| "stats timed out".to_string())?
         .ok_or_else(|| "empty stats".to_string())?
@@ -205,9 +205,11 @@ pub async fn sample(docker: &Docker, prev: &mut Prev) -> (HashMap<String, Sample
     let options = ListContainersOptionsBuilder::default()
         .filters(&filters)
         .build();
-    let list = match docker.list_containers(Some(options)).await {
-        Ok(l) => l,
-        Err(e) => return (HashMap::new(), vec![e.to_string()]),
+    let listing = docker.list_containers(Some(options));
+    let list = match tokio::time::timeout(std::time::Duration::from_secs(5), listing).await {
+        Ok(Ok(l)) => l,
+        Ok(Err(e)) => return (HashMap::new(), vec![e.to_string()]),
+        Err(_) => return (HashMap::new(), vec!["listing containers timed out".into()]),
     };
     let ids = list.into_iter().filter_map(|c| c.id);
     let results = join_all(ids.map(|id| sample_one(docker, id))).await;
@@ -432,6 +434,9 @@ pub fn events(docker: &Docker) -> impl Stream<Item = Event> + use<> {
     docker.events(Some(options)).filter_map(|e| async move {
         let e = e.ok()?;
         let action = e.action.unwrap_or_default();
+        if action.starts_with("exec_") {
+            return None;
+        }
         let actor = e.actor.unwrap_or_default();
         Some(Event {
             action,

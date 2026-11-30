@@ -228,17 +228,26 @@ async fn sample(ctx: Arc<Ctx>, out: mpsc::UnboundedSender<FromAgent>) {
     let mut last: Option<String> = None;
     let _ = docker::sample(&ctx.docker, &mut prev).await;
     let _ = crate::host::sample(&mut host_prev, &ctx.stacks_dir).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    let engine = Arc::new(std::sync::RwLock::new(None));
+    let mut inventory: Option<tokio::task::JoinHandle<()>> = None;
+    let mut ticker = tokio::time::interval(Duration::from_secs(1));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    ticker.tick().await;
     let mut tick: u64 = 0;
-    let mut engine = None;
     loop {
+        ticker.tick().await;
         let (samples, errors) = docker::sample(&ctx.docker, &mut prev).await;
         let mut host = crate::host::sample(&mut host_prev, &ctx.stacks_dir).await;
-        if tick % 30 == 0 {
-            engine = docker::docker_stats(&ctx.docker).await;
+        if tick % 30 == 0 && inventory.as_ref().is_none_or(|t| t.is_finished()) {
+            let ctx = ctx.clone();
+            let engine = engine.clone();
+            inventory = Some(tokio::spawn(async move {
+                let stats = docker::docker_stats(&ctx.docker).await;
+                *engine.write().expect("engine lock") = stats;
+            }));
         }
         tick += 1;
-        host.docker = engine.clone();
+        host.docker = engine.read().expect("engine lock").clone();
         *ctx.host.write().expect("host lock") = Some(host.clone());
         let first = errors.first().cloned();
         if first != last {
@@ -253,7 +262,6 @@ async fn sample(ctx: Arc<Ctx>, out: mpsc::UnboundedSender<FromAgent>) {
             kind: "stats".into(),
             data,
         });
-        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 

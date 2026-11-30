@@ -164,12 +164,13 @@ fn disk_io() -> (u64, u64) {
         .fold((0, 0), |(r, w), (a, b)| (r + a, w + b))
 }
 
-async fn disk_usage(path: &str) -> (u64, u64) {
-    let out = tokio::process::Command::new("df")
+async fn disk_usage(path: &str) -> Option<(u64, u64)> {
+    let mut command = tokio::process::Command::new("df");
+    command
         .args(["-B1", "--output=size,used", path])
-        .output()
-        .await;
-    let Ok(out) = out else { return (0, 0) };
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(2), command.output()).await;
+    let Ok(Ok(out)) = out else { return None };
     let text = String::from_utf8_lossy(&out.stdout);
     let v: Vec<u64> = text
         .lines()
@@ -178,10 +179,7 @@ async fn disk_usage(path: &str) -> (u64, u64) {
         .split_whitespace()
         .filter_map(|x| x.parse().ok())
         .collect();
-    (
-        v.first().copied().unwrap_or(0),
-        v.get(1).copied().unwrap_or(0),
-    )
+    Some((*v.first()?, *v.get(1)?))
 }
 
 fn stat_line(stat: &str, key: &str) -> u64 {
@@ -321,7 +319,7 @@ pub async fn sample(prev: &mut Prev, stacks_dir: &str) -> HostStats {
     let (rd, wr) = disk_io();
     let (mem_total, mem_used, swap_total, swap_used) = meminfo();
     if prev.disk_at.is_none_or(|t| t.elapsed().as_secs() >= 15) {
-        prev.disk = disk_usage(stacks_dir).await;
+        prev.disk = disk_usage(stacks_dir).await.unwrap_or(prev.disk);
         prev.disk_at = Some(now);
     }
     let (disk_total, disk_used) = prev.disk;
