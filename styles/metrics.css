@@ -78,8 +78,9 @@
 
     &[data-fade-on] {
       mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+      mask-size: auto;
+      mask-position: left top;
       mask-composite: add;
-      -webkit-mask-composite: source-over;
     }
 
     &:empty {
@@ -474,8 +475,7 @@
 
     .tp-item {
       display: block;
-      margin-inline: calc(-1 * var(--space-16));
-      width: auto;
+      padding-inline: var(--space-8);
       font-variant-numeric: tabular-nums;
     }
 
@@ -500,6 +500,9 @@
     align-content: start;
     gap: var(--space-4);
     overflow-y: auto;
+    scrollbar-gutter: stable;
+    margin-right: calc(-1 * var(--space-16));
+    padding-right: var(--space-16);
   }
 
   .tp-item {
