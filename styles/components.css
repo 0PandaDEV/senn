@@ -1513,6 +1513,7 @@ select[data-select]:not([data-enhanced]) {
 
       > span:first-child {
         flex: 1;
+        text-align: left;
       }
 
       .icon {
