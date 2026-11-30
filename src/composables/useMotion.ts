@@ -69,6 +69,19 @@ function run() {
 
 const observer = new MutationObserver(run);
 
+document.addEventListener(
+  "click",
+  (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element).closest?.<HTMLElement>(".sidebar .nav a, .tabs a");
+    const scope = link?.closest(".sidebar, .tabs");
+    if (!link || !scope) return;
+    for (const other of scope.querySelectorAll("a.active")) other.classList.remove("active");
+    link.classList.add("active");
+  },
+  true,
+);
+
 function start() {
   run();
   observer.observe(document.body, {

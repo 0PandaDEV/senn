@@ -219,7 +219,7 @@ pub async fn node_card(cx: &Cx, c: Card, #[default] bare: bool) -> Result<impl V
             } else {
                 <p class="muted small">"Resource stats need the latest agent."</p>
             }
-            if let Some(info) = c.info.clone() {
+            if let Some(info) = c.info.clone().filter(|_| bare) {
                 <p class="host-sub">
                     (info.hostname) " · " (info.os) "/" (info.arch)
                     if let Some(d) = info.docker {

@@ -131,15 +131,18 @@ window.revalidate = revalidate;
 
 function run() {
   if (document.querySelector(".chart-plot:hover")) {
-    timer = window.setTimeout(run, 500);
+    window.setTimeout(schedule, 150);
     return;
   }
   void revalidate();
 }
 
 function schedule() {
-  clearTimeout(timer);
-  timer = window.setTimeout(run, 350);
+  if (timer) return;
+  timer = window.setTimeout(() => {
+    timer = undefined;
+    run();
+  }, 350);
 }
 
 let statsTimer = 0;
@@ -168,6 +171,7 @@ const handlers: ((message: LiveMessage) => void)[] = [];
 window.onLive = (handler) => void handlers.push(handler);
 
 let current: WebSocket | null = null;
+let reconnected = false;
 let subscribed: string | null = null;
 
 function sendSub() {
@@ -184,13 +188,31 @@ function connect(attempt = 0) {
   const socket = new WebSocket(url);
   current = socket;
   let opened = false;
+  let closed = false;
+  let watchdog = 0;
+  const reconnect = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(watchdog);
+    socket.close();
+    const delay = Math.min(15000, 500 * 2 ** (opened ? 0 : attempt));
+    window.setTimeout(() => connect(opened ? 0 : attempt + 1), delay);
+  };
+  const feed = () => {
+    clearTimeout(watchdog);
+    watchdog = window.setTimeout(reconnect, 40000);
+  };
+  feed();
   socket.addEventListener("open", () => {
     opened = true;
     if (subscribed) sendSub();
-    if (attempt > 0) schedule();
+    if (reconnected) schedule();
+    reconnected = true;
     for (const handler of handlers) handler({ t: "open" });
   });
   socket.addEventListener("message", (event) => {
+    if (closed) return;
+    feed();
     let message: LiveMessage;
     try {
       message = JSON.parse(event.data) as LiveMessage;
@@ -198,15 +220,13 @@ function connect(attempt = 0) {
       return;
     }
     if (message.t === "hub") {
-      if (message.kind !== "stats") schedule();
-      else if (document.querySelector(".usage, .host-card")) scheduleStats();
+      if (message.kind === "stats") {
+        if (document.querySelector(".usage, .host-card")) scheduleStats();
+      } else if (message.kind !== "docker" && message.kind !== "updates") schedule();
     }
     for (const handler of handlers) handler(message);
   });
-  socket.addEventListener("close", () => {
-    const delay = Math.min(15000, 500 * 2 ** (opened ? 0 : attempt));
-    window.setTimeout(() => connect(opened ? 0 : attempt + 1), delay);
-  });
+  socket.addEventListener("close", reconnect);
 }
 
 if (location.pathname !== "/login" && location.pathname !== "/setup") {
