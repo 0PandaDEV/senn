@@ -36,11 +36,12 @@ pub async fn api_button(
     glyph: Icon,
     #[default] confirm: Option<String>,
     #[default] body: Option<String>,
+    #[default] success: Option<String>,
     #[default] tone: &str,
     #[default] text: bool,
 ) -> Result<impl View> {
     Ok(view! {
-        <button type="button" class=(format!("button {tone}{}", if text { "" } else { " icon-only" })) data-api=(url) data-reload="" data-confirm=(confirm) data-body=(body) title=(label.clone()) aria-label=(label.clone())>
+        <button type="button" class=(format!("button {tone}{}", if text { "" } else { " icon-only" })) data-api=(url) data-reload="" data-confirm=(confirm) data-body=(body) data-success=(success) title=(label.clone()) aria-label=(label.clone())>
             icon(name: glyph)
             if text {
                 <span>(label)</span>

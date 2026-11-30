@@ -8,7 +8,7 @@ use topcoat::{
 use crate::{
     app::{PageMeta, meta},
     components::ui::{
-        button::job_button,
+        button::{api_button, job_button},
         icon::{Icon, icon},
     },
     layouts::shell::shell,
@@ -32,18 +32,45 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
     let now = state::now();
     let list = state::agents().await;
     let releases = release::list().await;
+    let checked = release::checked_ago();
+    let updates = list
+        .iter()
+        .filter(|a| {
+            let target = release::resolve(&releases, &a.config.channel).map(|r| r.version);
+            a.info
+                .as_ref()
+                .is_some_and(|i| target.is_some_and(|t| t != i.version))
+        })
+        .count();
     Ok(view! {
         shell(section: "agents",
             <div>
-                <header class="page-head">
+                <header class="page-head" data-live="agents-head">
                     <div class="title">
                         <h1>"Agents"</h1>
                         <p class="sub">"Each agent is a small binary on a host. It connects out to this panel, so the host needs no open port."</p>
                     </div>
-                    <button type="button" class="button primary" data-open="#add-agent">
-                        icon(name: Icon::Plus)
-                        "Add agent"
-                    </button>
+                    <div class="toolbar">
+                        <div class="inline">
+                            <div class="inline">
+                                <span class="muted">
+                                    if updates > 0 {
+                                        (updates) " updates · "
+                                    }
+                                    if let Some(secs) = checked {
+                                        "checked " (ago(secs))
+                                    } else {
+                                        "never checked"
+                                    }
+                                </span>
+                                api_button(url: "/api/agents/check", label: "Check for updates", glyph: Icon::Refresh, success: Some("Checked for agent updates".to_string()))
+                            </div>
+                            <button type="button" class="button primary" data-open="#add-agent">
+                                icon(name: Icon::Plus)
+                                "Add agent"
+                            </button>
+                        </div>
+                    </div>
                 </header>
                 <div data-live="agents">
                 if list.is_empty() {

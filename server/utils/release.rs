@@ -22,6 +22,7 @@ pub struct Release {
 }
 
 static CACHE: Mutex<Option<(Instant, Vec<Release>)>> = Mutex::new(None);
+static CHECKED: Mutex<Option<Instant>> = Mutex::new(None);
 static ATTEMPTS: LazyLock<Mutex<HashMap<String, (String, Instant)>>> =
     LazyLock::new(Default::default);
 
@@ -35,11 +36,8 @@ pub async fn list() -> Vec<Release> {
     {
         return list.clone();
     }
-    match fetch().await {
-        Ok(list) => {
-            *CACHE.lock().expect("release lock") = Some((Instant::now(), list.clone()));
-            list
-        }
+    match refresh().await {
+        Ok(list) => list,
         Err(e) => {
             tracing::warn!("release lookup failed: {e}");
             let mut cache = CACHE.lock().expect("release lock");
@@ -48,6 +46,20 @@ pub async fn list() -> Vec<Release> {
             old
         }
     }
+}
+
+pub fn checked_ago() -> Option<i64> {
+    CHECKED
+        .lock()
+        .expect("checked lock")
+        .map(|at| at.elapsed().as_secs() as i64)
+}
+
+pub async fn refresh() -> Result<Vec<Release>, String> {
+    let list = fetch().await?;
+    *CHECKED.lock().expect("checked lock") = Some(Instant::now());
+    *CACHE.lock().expect("release lock") = Some((Instant::now(), list.clone()));
+    Ok(list)
 }
 
 async fn fetch() -> Result<Vec<Release>, String> {
