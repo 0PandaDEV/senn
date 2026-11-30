@@ -243,7 +243,9 @@ async fn sample(ctx: Arc<Ctx>, out: mpsc::UnboundedSender<FromAgent>) {
             let engine = engine.clone();
             inventory = Some(tokio::spawn(async move {
                 let stats = docker::docker_stats(&ctx.docker).await;
-                *engine.write().expect("engine lock") = stats;
+                if stats.is_some() {
+                    *engine.write().expect("engine lock") = stats;
+                }
             }));
         }
         tick += 1;
