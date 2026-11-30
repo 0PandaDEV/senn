@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 
-use bollard::Docker;
+use bollard::{Docker, query_parameters::InspectImageOptions};
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 
@@ -87,7 +87,7 @@ impl Updates {
             let mut all = true;
             for id in ids {
                 let digests = docker
-                    .inspect_image(id)
+                    .inspect_image(id, None::<InspectImageOptions>)
                     .await
                     .ok()
                     .and_then(|i| i.repo_digests)
@@ -187,7 +187,7 @@ async fn check_image(
     }
     let mut local_sets: Vec<Vec<String>> = Vec::new();
     for id in ids.iter().collect::<std::collections::BTreeSet<_>>() {
-        if let Ok(inspect) = docker.inspect_image(id).await {
+        if let Ok(inspect) = docker.inspect_image(id, None::<InspectImageOptions>).await {
             let digests: Vec<String> = inspect
                 .repo_digests
                 .unwrap_or_default()

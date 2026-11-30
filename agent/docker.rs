@@ -368,13 +368,18 @@ pub async fn container_action(
 ) -> Result<(), String> {
     let err = |e: bollard::errors::Error| e.to_string();
     match action {
-        ContainerAction::Start => docker.start_container(id, None).await.map_err(err),
+        ContainerAction::Start => docker
+            .start_container(id, None)
+            .await
+            .map(|_| ())
+            .map_err(err),
         ContainerAction::Stop => docker
             .stop_container(
                 id,
                 Some(StopContainerOptionsBuilder::default().t(20).build()),
             )
             .await
+            .map(|_| ())
             .map_err(err),
         ContainerAction::Restart => docker
             .restart_container(
