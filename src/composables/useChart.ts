@@ -7,6 +7,7 @@ export type ChartOptions = { title: string; unit: Unit; log?: boolean };
 const font = () => `${0.75 * parseFloat(getComputedStyle(document.documentElement).fontSize)}px "Commit Mono", ui-monospace, monospace`;
 const PAD = { top: 10, right: 12, bottom: 28 };
 const GUTTER = 72;
+const charts = new Set<Chart>();
 const X_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 1209600, 2592000];
 
 function pad(n: number): string {
@@ -234,6 +235,7 @@ export class Chart {
   private overlayQueued = false;
   private geo: Geo | null = null;
   private left = GUTTER;
+  need = 0;
   private awayBound = false;
   readonly unit: Unit;
   private log: boolean;
@@ -275,6 +277,7 @@ export class Chart {
     parent.append(this.el);
     this.ctx = this.canvas.getContext("2d")!;
     this.octx = this.overlay.getContext("2d")!;
+    charts.add(this);
     new ResizeObserver(() => this.resize()).observe(this.plot);
     this.bind();
     this.resize();
@@ -500,6 +503,10 @@ export class Chart {
     canvas.addEventListener("dblclick", () => this.onZoomOut());
   }
 
+  leftNow() {
+    return this.left;
+  }
+
   draw() {
     if (this.queued) return;
     this.queued = true;
@@ -539,7 +546,14 @@ export class Chart {
     const ticks = scale.ticks;
     this.scaleEl.hidden = !scale.log;
     const labels = ticks.map((v) => formatValue(v, this.unit));
-    this.left = Math.ceil(Math.max(0, ...labels.map((l) => ctx.measureText(l).width))) + 10;
+    this.need = Math.ceil(Math.max(0, ...labels.map((l) => ctx.measureText(l).width))) + 10;
+    let shared = this.need;
+    for (const c of charts) {
+      if (!c.el.isConnected) charts.delete(c);
+      else shared = Math.max(shared, c.need);
+    }
+    this.left = shared;
+    for (const c of charts) if (c !== this && c.need && c.leftNow() !== shared) c.draw();
     const x0 = this.left;
     const x1 = w - PAD.right;
     const y0 = PAD.top;
@@ -783,6 +797,10 @@ export class Chart {
     else if (this.tipSide === "l" && x + 14 + w + 24 <= plotWidth) this.tipSide = "r";
     const left = this.tipSide === "r" ? x + 14 : x - 14 - w;
     this.tip.style.left = `${Math.max(4, Math.min(left, plotWidth - w - 4))}px`;
-    this.tip.style.top = `${PAD.top}px`;
+    const h = Math.max(height, this.tipH);
+    const rectTop = this.plot.getBoundingClientRect().top;
+    const vh = document.documentElement.clientHeight;
+    const abs = Math.max(4, Math.min(rectTop + PAD.top, vh - h - 4));
+    this.tip.style.top = `${abs - rectTop}px`;
   }
 }
