@@ -104,7 +104,7 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                     <div class="account-row">
                         <div class="field">
                             <span>"Picture"</span>
-                            <div class="account-avatar" data-avatar="">
+                            <div class="account-avatar" data-avatar="" data-live="account-avatar">
                                 avatar(profile: me.clone())
                                 <label class="button">
                                     "Upload"

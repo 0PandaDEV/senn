@@ -110,6 +110,7 @@ async function upload(data: string) {
     return;
   }
   window.toast(data ? "Picture updated" : "Picture removed", "success");
+  (document.activeElement as HTMLElement | null)?.blur();
   void window.revalidate();
 }
 
