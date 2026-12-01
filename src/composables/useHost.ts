@@ -15,12 +15,21 @@ function sync() {
   if (here) remember(here.id);
 }
 
+function visit(href: string) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.dataset.topcoatLink = "never";
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+
 document.addEventListener("change", (event) => {
   const select = (event.target as HTMLElement).closest<HTMLSelectElement>("[data-host-select]");
   if (select) {
     const here = current();
     remember(select.value);
-    location.assign(`/hosts/${encodeURIComponent(select.value)}${here?.section ? `/${here.section}` : ""}`);
+    visit(`/hosts/${encodeURIComponent(select.value)}${here?.section ? `/${here.section}` : ""}`);
     return;
   }
   const picker = (event.target as HTMLElement).closest<HTMLElement>("[data-log-picker]");
