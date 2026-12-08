@@ -62,20 +62,23 @@ function badge() {
   const list = tabs();
   const states = list.map((t) => t.dataset.state);
   const running = states.filter((s) => s === "running").length;
-  const state = running ? "running" : states.includes("failed") ? "failed" : "done";
+  const state = running ? "running" : (states[0] ?? "done");
   const open = root()?.hasAttribute("data-open") ?? false;
-  const failed = states.filter((s) => s === "failed").length;
-  const count = String(running || failed || list.length);
-  const text = running ? "Running" : failed ? "Failed" : "Finished";
+  const counts = { done: states.filter((s) => s === "done").length, failed: states.filter((s) => s === "failed").length };
+  const text = running ? "Running" : "Activity";
+  const title = [running && `${running} running`, `${counts.done} successful`, `${counts.failed} failed`].filter(Boolean).join(" · ");
   for (const el of document.querySelectorAll<HTMLElement>(".activity-toggle")) {
     if (el.hidden !== (list.length === 0)) el.hidden = list.length === 0;
     if (el.dataset.state !== state) el.dataset.state = state;
     if (el.getAttribute("aria-expanded") !== String(open)) el.setAttribute("aria-expanded", String(open));
-    const num = el.querySelector<HTMLElement>(".num");
-    if (num && num.textContent !== count) num.textContent = count;
+    for (const [name, value] of Object.entries(counts)) {
+      const num = el.querySelector<HTMLElement>(`.num.${name}`);
+      if (!num) continue;
+      if (num.hidden !== (value === 0)) num.hidden = value === 0;
+      if (num.textContent !== String(value)) num.textContent = String(value);
+    }
     const label = el.querySelector<HTMLElement>(".activity-label");
     if (label && label.textContent !== text) label.textContent = text;
-    const title = `${text} · ${list.length} job${list.length === 1 ? "" : "s"}`;
     if (el.title !== title) el.title = title;
   }
 }

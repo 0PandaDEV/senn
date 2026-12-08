@@ -67,7 +67,8 @@ pub async fn shell(
                 }
                 <button type="button" class="activity-toggle" data-jobs-open="" data-client="" aria-label="Activity" hidden=(true)>
                     <i class="jobs-dot"></i>
-                    <span class="num"></span>
+                    <span class="num done" hidden=(true)></span>
+                    <span class="num failed" hidden=(true)></span>
                 </button>
             </header>
             <div class="scrim" data-menu-close=""></div>
@@ -118,7 +119,8 @@ pub async fn shell(
                     <button type="button" class="activity-toggle" data-jobs-open="" data-client="" hidden=(true)>
                         <i class="jobs-dot"></i>
                         <span class="activity-label">"Activity"</span>
-                        <span class="num"></span>
+                        <span class="num done" hidden=(true)></span>
+                        <span class="num failed" hidden=(true)></span>
                     </button>
                     <div class="me">
                         <a class="me-profile" (nav(cx, "/settings")) title="Account and settings">

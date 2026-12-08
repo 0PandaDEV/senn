@@ -760,8 +760,15 @@
   }
 
   .num {
-    color: var(--text-muted);
     font-size: var(--text-sm);
+  }
+
+  .done {
+    color: var(--ok);
+  }
+
+  .failed {
+    color: var(--bad);
   }
 
   .shell .topbar & {
