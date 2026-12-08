@@ -2,16 +2,22 @@ use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
 
 use bollard::Docker;
-use futures::{StreamExt, stream::select_all};
+use futures::{
+    StreamExt,
+    stream::{self, BoxStream, SelectAll},
+};
 use serde_json::{Value, json};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::{sync::mpsc::UnboundedSender, time::MissedTickBehavior};
 
 use crate::{
     compose, docker, files,
-    proto::{AgentConfig, FromAgent, HostState, Op, ResourceKind, StackAction},
+    proto::{
+        AgentConfig, ContainerInfo, FromAgent, HostState, Op, ResourceKind, StackAction, StackInfo,
+    },
     resources,
     updates::Updates,
 };
@@ -82,7 +88,7 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-pub async fn state(ctx: &Ctx) -> Result<HostState, String> {
+async fn stacks(ctx: &Ctx) -> (Vec<StackInfo>, HashMap<String, String>) {
     let root = files::root(&ctx.stacks_dir).ok();
     let stacks = match &root {
         Some(r) => compose::discover(&ctx.docker_bin, r).await,
@@ -101,6 +107,11 @@ pub async fn state(ctx: &Ctx) -> Result<HostState, String> {
             );
         }
     }
+    (stacks, dirs)
+}
+
+pub async fn state(ctx: &Ctx) -> Result<HostState, String> {
+    let (stacks, dirs) = stacks(ctx).await;
     let samples = ctx.samples.read().expect("samples lock").clone();
     let mut containers = docker::containers(&ctx.docker, &dirs, &samples).await?;
     let cfg = ctx.config();
@@ -126,7 +137,7 @@ pub async fn state(ctx: &Ctx) -> Result<HostState, String> {
         updates,
         updates_checked_at,
         stacks_dir: ctx.stacks_dir.clone(),
-        stacks_dir_ok: root.is_some(),
+        stacks_dir_ok: files::root(&ctx.stacks_dir).is_ok(),
         host: ctx.host.read().expect("host lock").clone(),
     })
 }
@@ -314,6 +325,39 @@ pub fn spawn_stream(
     })
 }
 
+const REATTACH: Duration = Duration::from_secs(2);
+
+type LogSource = BoxStream<'static, (String, String, Option<Result<String, String>>)>;
+
+fn stable_name(name: &str) -> &str {
+    match name.split_once('_') {
+        Some((id, rest)) if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) => rest,
+        _ => name,
+    }
+}
+
+fn stamp(line: &str) -> Option<&str> {
+    line.split(' ')
+        .next()
+        .filter(|t| t.parse::<jiff::Timestamp>().is_ok())
+}
+
+fn log_source(
+    docker: &Docker,
+    c: &ContainerInfo,
+    label: String,
+    tail: u32,
+    follow: bool,
+    since: Option<i32>,
+) -> LogSource {
+    let name = stable_name(&c.name).to_string();
+    docker::logs(docker, &c.id, tail, follow, since)
+        .map(Some)
+        .chain(stream::once(async { None }))
+        .map(move |item| (name.clone(), label.clone(), item))
+        .boxed()
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn logs(
     ctx: &Ctx,
@@ -325,57 +369,97 @@ async fn logs(
     out: &UnboundedSender<FromAgent>,
     id: u64,
 ) -> Result<(), String> {
-    let containers_mode = !containers.is_empty() || stack.is_some();
-    let mut sources: Vec<(String, String)> = Vec::new();
-    if !containers.is_empty() {
-        let st = state(ctx).await?;
-        for c in st
-            .containers
-            .into_iter()
-            .filter(|c| containers.contains(&c.id))
-        {
-            let label = match (&c.stack, &c.service) {
-                (Some(s), Some(v)) => format!("{s}/{v}"),
-                _ => c.name.clone(),
-            };
-            sources.push((label, c.id));
-        }
-    } else if let Some(c) = container {
-        sources.push((String::new(), c));
-    } else if let Some(s) = stack {
-        let st = state(ctx).await?;
-        for c in st
-            .containers
-            .into_iter()
-            .filter(|c| c.stack.as_deref() == Some(&s))
-        {
-            sources.push((c.service.unwrap_or(c.name), c.id));
-        }
+    let prefix = !containers.is_empty() || stack.is_some();
+    let by_stack = stack.filter(|_| containers.is_empty() && container.is_none());
+    let picked: Vec<String> = if containers.is_empty() {
+        container.into_iter().collect()
+    } else {
+        containers
+    };
+    let (_, dirs) = stacks(ctx).await;
+    let samples = HashMap::new();
+    let list = docker::containers(&ctx.docker, &dirs, &samples).await?;
+    let names: HashSet<String> = list
+        .iter()
+        .filter(|c| picked.iter().any(|p| *p == c.id || *p == c.name))
+        .map(|c| stable_name(&c.name).to_string())
+        .collect();
+    let wanted = |c: &ContainerInfo| match &by_stack {
+        Some(s) => c.stack.as_deref() == Some(s),
+        None => names.contains(stable_name(&c.name)),
+    };
+    let label = |c: &ContainerInfo| match (&c.stack, &c.service) {
+        _ if !prefix => String::new(),
+        (_, Some(v)) if by_stack.is_some() => v.clone(),
+        (Some(s), Some(v)) => format!("{s}/{v}"),
+        _ => c.name.clone(),
+    };
+
+    let mut merged = SelectAll::new();
+    let mut live = HashSet::new();
+    for c in list.iter().filter(|c| wanted(c)) {
+        live.insert(stable_name(&c.name).to_string());
+        merged.push(log_source(&ctx.docker, c, label(c), tail, follow, None));
     }
-    if sources.is_empty() {
+    if live.is_empty() {
         return Err("nothing to read logs from".into());
     }
-    let prefix = containers_mode;
-    let streams = sources.into_iter().map(|(label, cid)| {
-        docker::logs(&ctx.docker, &cid, tail, follow)
-            .map(move |r| r.map(|l| (label.clone(), l)))
-            .boxed()
-    });
-    let mut merged = select_all(streams);
-    while let Some(item) = merged.next().await {
-        let (label, text) = item?;
-        for l in text.split('\n').filter(|l| !l.is_empty()) {
-            let data = if prefix {
-                format!("{label}\t{l}")
-            } else {
-                l.to_string()
-            };
-            if out.send(FromAgent::Chunk { id, data }).is_err() {
-                return Ok(());
+
+    let mut last: HashMap<String, String> = HashMap::new();
+    let mut floor: HashMap<String, String> = HashMap::new();
+    let mut ended: HashMap<String, i32> = HashMap::new();
+    let mut tick = tokio::time::interval(REATTACH);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            Some((name, label, item)) = merged.next() => match item {
+                Some(Ok(text)) => {
+                    for l in text.split('\n').filter(|l| !l.is_empty()) {
+                        if let Some(at) = stamp(l) {
+                            if floor.get(&name).is_some_and(|f| at <= f.as_str()) {
+                                continue;
+                            }
+                            last.insert(name.clone(), at.to_string());
+                        }
+                        let data = if prefix {
+                            format!("{label}\t{l}")
+                        } else {
+                            l.to_string()
+                        };
+                        if out.send(FromAgent::Chunk { id, data }).is_err() {
+                            return Ok(());
+                        }
+                    }
+                }
+                Some(Err(e)) if !ended.contains_key(&name) => return Err(e),
+                Some(Err(_)) => {}
+                None => {
+                    live.remove(&name);
+                    ended.insert(name, jiff::Timestamp::now().as_second() as i32);
+                }
+            },
+            _ = tick.tick(), if follow => {
+                let Ok(list) = docker::containers(&ctx.docker, &dirs, &samples).await else {
+                    continue;
+                };
+                for c in list.iter().filter(|c| wanted(c)) {
+                    let name = stable_name(&c.name).to_string();
+                    if !live.insert(name.clone()) {
+                        continue;
+                    }
+                    if let Some(l) = last.get(&name) {
+                        floor.insert(name.clone(), l.clone());
+                    }
+                    let since = ended.get(&name).map(|at| at - 2);
+                    merged.push(log_source(&ctx.docker, c, label(c), tail, follow, since));
+                }
             }
+            else => return Ok(()),
+        }
+        if !follow && merged.is_empty() {
+            return Ok(());
         }
     }
-    Ok(())
 }
 
 pub async fn handle(ctx: &Ctx, op: Op) -> Result<Value, String> {

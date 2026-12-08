@@ -124,10 +124,14 @@ function mount(el: HTMLElement) {
   let widest = 0;
   body.classList.toggle("hide-time", !time.checked);
 
-  const source = new EventSource(url);
-  status.textContent = "connecting";
-  source.addEventListener("open", () => (status.textContent = "live"));
-  source.addEventListener("line", (event) => {
+  let source: EventSource;
+  let retry = 0;
+  let stale = false;
+  const onLine = (event: Event) => {
+    if (stale) {
+      stale = false;
+      body.replaceChildren();
+    }
     let text = stripAnsi((event as MessageEvent<string>).data);
     let label = "";
     if (multi && !/^\d{4}-\d\d-\d\dT/.test(text)) {
@@ -159,14 +163,28 @@ function mount(el: HTMLElement) {
     body.appendChild(row);
     while (body.childElementCount > MAX_LINES) body.firstElementChild?.remove();
     if (follow.checked) body.scrollTop = body.scrollHeight;
-  });
-  source.addEventListener("end", () => {
-    status.textContent = "ended";
+  };
+  const connect = () => {
+    source = new EventSource(url);
+    source.addEventListener("open", () => {
+      status.textContent = "live";
+      stale = true;
+    });
+    source.addEventListener("line", onLine);
+    source.addEventListener("end", reconnect);
+    source.addEventListener("error", () => {
+      if (source.readyState === EventSource.CLOSED) reconnect();
+      else status.textContent = "reconnecting";
+    });
+  };
+  const reconnect = () => {
     source.close();
-  });
-  source.addEventListener("error", () => {
-    status.textContent = source.readyState === EventSource.CLOSED ? "closed" : "reconnecting";
-  });
+    status.textContent = "reconnecting";
+    clearTimeout(retry);
+    retry = window.setTimeout(connect, 3000);
+  };
+  status.textContent = "connecting";
+  connect();
 
   filter.addEventListener("input", () => {
     const needle = filter.value.trim().toLowerCase();
@@ -182,6 +200,7 @@ function mount(el: HTMLElement) {
   viewers.add({
     el,
     stop() {
+      clearTimeout(retry);
       source.close();
     },
   });

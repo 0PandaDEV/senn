@@ -409,13 +409,15 @@ pub fn logs(
     id: &str,
     tail: u32,
     follow: bool,
+    since: Option<i32>,
 ) -> impl Stream<Item = Result<String, String>> + use<> {
     let options = LogsOptionsBuilder::default()
         .stdout(true)
         .stderr(true)
         .follow(follow)
         .timestamps(true)
-        .tail(&tail.to_string())
+        .since(since.unwrap_or(0))
+        .tail(&since.map_or_else(|| tail.to_string(), |_| "all".into()))
         .build();
     docker
         .logs(id, Some(options))
