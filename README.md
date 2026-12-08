@@ -5,6 +5,8 @@
 
 A selfhosted docker panel that leaves your compose folders alone.
 
+<a href="https://discord.gg/8qUzCBydmC">Discord</a>
+
 </div>
 <br>
 
