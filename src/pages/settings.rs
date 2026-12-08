@@ -115,12 +115,11 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                                 }
                             </div>
                         </div>
-                        <form class="account-name" data-api="/api/account/profile" data-success="Name saved" data-reload="">
+                        <form class="account-name" data-api="/api/account/profile" data-success="Username saved" data-reload="">
                             <label class="field">
-                                <span>"Display name " <small>(format!("signed in as {}", me.username))</small></span>
-                                <input name="display_name" value=(me.display_name.clone().unwrap_or_default()) placeholder=(me.username.clone()) autocomplete="off">
+                                <span>"Username"</span>
+                                <input name="username" value=(me.username.clone()) autocomplete="username" minlength="2" maxlength="64" required=(true)>
                             </label>
-                            <button type="submit" class="button">"Save name"</button>
                         </form>
                     </div>
                     <form class="account-password" data-api="/api/account/password" data-success="Password changed, other sessions were signed out" data-reload="">

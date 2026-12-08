@@ -14,14 +14,14 @@ const MAX_AVATAR: usize = 512 * 1024;
 pub async fn profile(cx: &Cx, Json(body): Json<Value>) -> Result<Response> {
     let _ = cx;
     let name = body
-        .get("display_name")
+        .get("username")
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or_default();
-    if name.chars().count() > 64 {
-        return Err(plain(400, "Keep the name under 64 characters"));
+    if !(2..=64).contains(&name.chars().count()) {
+        return Err(plain(400, "Username needs 2 to 64 characters"));
     }
-    if !state::set_display_name((!name.is_empty()).then_some(name)).await {
+    if !state::set_username(name).await {
         return Err(plain(500, "Could not save"));
     }
     Ok(json(&json!({ "ok": true })))

@@ -125,7 +125,7 @@ pub async fn shell(
                     <div class="me">
                         <a class="me-profile" (nav(cx, "/settings")) title="Account and settings">
                             avatar(profile: me.clone())
-                            <span>(me.name())</span>
+                            <span>(me.username.clone())</span>
                         </a>
                         <a class=(if section == "settings" { "icon-button active" } else { "icon-button" }) (nav(cx, "/settings")) title="Settings" aria-label="Settings">
                             icon(name: Icon::Settings)

@@ -396,20 +396,12 @@ pub async fn set_setting(key: &str, value: &str) -> bool {
 #[derive(Debug, Clone, Default)]
 pub struct Profile {
     pub username: String,
-    pub display_name: Option<String>,
     pub avatar_version: Option<i64>,
 }
 
 impl Profile {
-    pub fn name(&self) -> String {
-        self.display_name
-            .clone()
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or_else(|| self.username.clone())
-    }
-
     pub fn initials(&self) -> String {
-        self.name()
+        self.username
             .split(|c: char| c.is_whitespace() || c == '-' || c == '_' || c == '.')
             .filter(|p| !p.is_empty())
             .take(2)
@@ -420,26 +412,23 @@ impl Profile {
 }
 
 pub async fn profile() -> Profile {
-    sqlx::query(
-        "SELECT username, display_name, avatar_type, avatar_version FROM account WHERE id = 1",
-    )
-    .fetch_optional(pool())
-    .await
-    .ok()
-    .flatten()
-    .map(|r| {
-        let kind: Option<String> = r.get("avatar_type");
-        Profile {
-            username: r.get("username"),
-            display_name: r.get("display_name"),
-            avatar_version: kind.map(|_| r.get::<i64, _>("avatar_version")),
-        }
-    })
-    .unwrap_or_default()
+    sqlx::query("SELECT username, avatar_type, avatar_version FROM account WHERE id = 1")
+        .fetch_optional(pool())
+        .await
+        .ok()
+        .flatten()
+        .map(|r| {
+            let kind: Option<String> = r.get("avatar_type");
+            Profile {
+                username: r.get("username"),
+                avatar_version: kind.map(|_| r.get::<i64, _>("avatar_version")),
+            }
+        })
+        .unwrap_or_default()
 }
 
-pub async fn set_display_name(name: Option<&str>) -> bool {
-    sqlx::query("UPDATE account SET display_name = ? WHERE id = 1")
+pub async fn set_username(name: &str) -> bool {
+    sqlx::query("UPDATE account SET username = ? WHERE id = 1")
         .bind(name)
         .execute(pool())
         .await
