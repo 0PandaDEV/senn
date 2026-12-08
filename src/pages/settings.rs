@@ -89,7 +89,6 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                     <div class="title">
                         <h1>"Settings"</h1>
                     </div>
-                    <button type="submit" form="settings-form" class="button primary">"Save"</button>
                 </header>
                 <div class="settings-layout">
                 <div class="settings">
@@ -115,7 +114,7 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                                 }
                             </div>
                         </div>
-                        <form class="account-name" data-api="/api/account/profile" data-success="Username saved" data-reload="">
+                        <form class="account-name" data-api="/api/account/profile" data-success="Username saved" data-reload="" data-autosave="">
                             <label class="field">
                                 <span>"Username"</span>
                                 <input name="username" value=(me.username.clone()) autocomplete="username" minlength="2" maxlength="64" required=(true)>
@@ -139,7 +138,7 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                     </form>
                     </div>
                 </section></div>
-                <form id="settings-form" class="settings" data-api="/api/settings/notify" data-success="Notification settings saved" data-settings="" data-services=(services)>
+                <form id="settings-form" class="settings" data-api="/api/settings/notify" data-success="Notification settings saved" data-autosave="" data-settings="" data-services=(services)>
                     <section class="settings-card">
                         <header class="settings-head">
                             <div>

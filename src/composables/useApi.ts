@@ -8,6 +8,7 @@ async function call(url: string, method: string, body?: Json): Promise<unknown> 
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
     credentials: "same-origin",
+    keepalive: !!body && new Blob([JSON.stringify(body)]).size < 60000,
   });
   if (!response.ok) throw new Error(await apiError(response));
   const text = await response.text();
@@ -20,22 +21,35 @@ function done(el: HTMLElement) {
   else if (el.hasAttribute("data-reload")) void window.revalidate();
 }
 
-document.addEventListener("submit", async (event) => {
-  const form = event.target as HTMLFormElement;
-  if (!form.dataset.api) return;
-  event.preventDefault();
+const queues = new WeakMap<HTMLFormElement, Promise<void>>();
+
+async function send(form: HTMLFormElement) {
   const body: Json = {};
   for (const [key, value] of new FormData(form).entries()) body[key] = value as string;
   const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
   if (button) button.disabled = true;
   try {
-    await call(form.dataset.api, form.dataset.method || "POST", body);
+    await call(form.dataset.api!, form.dataset.method || "POST", body);
+    form.dispatchEvent(new CustomEvent("senn:stored", { detail: body }));
     done(form);
   } catch (error) {
     window.toast((error as Error).message);
   } finally {
     if (button) button.disabled = false;
   }
+}
+
+document.addEventListener("submit", (event) => {
+  const form = event.target as HTMLFormElement;
+  if (!form.dataset.api) return;
+  event.preventDefault();
+  const previous = queues.get(form);
+  queues.set(form, previous ? previous.then(() => send(form)) : send(form));
+});
+
+document.addEventListener("change", (event) => {
+  const form = (event.target as HTMLInputElement).form;
+  if (form?.hasAttribute("data-autosave") && form.checkValidity()) form.requestSubmit();
 });
 
 function confirmLabel(el: HTMLElement) {

@@ -221,8 +221,7 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                             <input name="updateCron" data-cron="" placeholder="0 */6 * * *" autocomplete="off" spellcheck="false" required=(true)>
                         </label>
                         <div class="dialog-actions">
-                            <button type="button" class="button" data-close="">"Cancel"</button>
-                            <button type="submit" class="button primary">"Save"</button>
+                            <button type="submit" class="button primary">"Done"</button>
                         </div>
                     </form>
                 </dialog>

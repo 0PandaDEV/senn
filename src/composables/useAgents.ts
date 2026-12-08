@@ -1,4 +1,5 @@
 import { apiError } from "./useStream.js";
+import { drafts } from "./useAutosave.js";
 
 async function post(url: string, body?: unknown): Promise<any> {
   const response = await fetch(url, {
@@ -6,6 +7,7 @@ async function post(url: string, body?: unknown): Promise<any> {
     credentials: "same-origin",
     headers: body ? { "Content-Type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
+    keepalive: !!body && new Blob([JSON.stringify(body)]).size < 60000,
   });
   if (!response.ok) throw new Error(await apiError(response));
   const text = await response.text();
@@ -30,6 +32,59 @@ function fields(form: HTMLFormElement): Record<string, FormDataEntryValue> {
   return Object.fromEntries(new FormData(form).entries());
 }
 
+function agentConfig(form: HTMLFormElement) {
+  const data = fields(form);
+  return {
+    url: `/api/agents/${data.id}/config`,
+    body: {
+      name: data.name,
+      defaultPolicy: String(data.defaultPolicy),
+      updateCron: String(data.updateCron ?? ""),
+      selfUpdateCron: String(data.selfUpdateCron ?? ""),
+      address: String(data.address ?? ""),
+      channel: String(data.channel ?? "stable"),
+      selfUpdate: data.selfUpdate !== "off",
+    },
+  };
+}
+
+let stored = "";
+let storing: Promise<boolean> = Promise.resolve(true);
+
+function storeAgent(form: HTMLFormElement): Promise<boolean> {
+  const config = agentConfig(form);
+  const next = JSON.stringify(config);
+  storing = storing.then(async () => {
+    if (next === stored) return true;
+    try {
+      await post(config.url, config.body);
+      stored = next;
+      window.toast("Saved", "success");
+      return true;
+    } catch (error) {
+      window.toast((error as Error).message);
+      return false;
+    }
+  });
+  return storing;
+}
+
+document.addEventListener("change", (event) => {
+  const form = (event.target as HTMLInputElement).form;
+  if (form?.hasAttribute("data-agent-edit") && form.checkValidity()) void storeAgent(form);
+});
+
+document.addEventListener(
+  "close",
+  async (event) => {
+    const form = (event.target as HTMLElement).querySelector<HTMLFormElement>("form[data-agent-edit]");
+    if (!form) return;
+    if (form.checkValidity()) await storeAgent(form);
+    void window.revalidate();
+  },
+  true,
+);
+
 document.addEventListener("submit", async (event) => {
   const form = event.target as HTMLFormElement;
   const button = form.querySelector<HTMLButtonElement>("button[type=submit]");
@@ -42,24 +97,13 @@ document.addEventListener("submit", async (event) => {
     } else if (form.hasAttribute("data-agent-edit")) {
       event.preventDefault();
       if (button) button.disabled = true;
-      const data = fields(form);
-      await post(`/api/agents/${data.id}/config`, {
-        name: data.name,
-        defaultPolicy: String(data.defaultPolicy),
-        updateCron: String(data.updateCron ?? ""),
-        selfUpdateCron: String(data.selfUpdateCron ?? ""),
-        address: String(data.address ?? ""),
-        channel: String(data.channel ?? "stable"),
-        selfUpdate: data.selfUpdate !== "off",
-      });
-      (form.closest("dialog") as HTMLDialogElement).close();
-      window.toast("Saved", "success");
-      location.reload();
+      if (await storeAgent(form)) (form.closest("dialog") as HTMLDialogElement).close();
     } else if (form.dataset.stackCreate) {
       event.preventDefault();
       if (button) button.disabled = true;
       const data = fields(form);
       const created = await post(`/api/hosts/${form.dataset.stackCreate}/stacks`, { name: data.name, compose: data.compose });
+      drafts.drop(`stack:${form.dataset.stackCreate}`);
       window.toastNextPage(`Saved ${created?.path ?? "stack"}`);
       location.href = `/hosts/${form.dataset.stackCreate}/stacks/${encodeURIComponent(String(data.name))}`;
     }
@@ -68,6 +112,26 @@ document.addEventListener("submit", async (event) => {
   } finally {
     if (button) button.disabled = false;
   }
+});
+
+const restored = new WeakSet<HTMLFormElement>();
+
+function restoreStack() {
+  for (const form of document.querySelectorAll<HTMLFormElement>("form[data-stack-create]")) {
+    if (restored.has(form)) continue;
+    restored.add(form);
+    const draft = drafts.read<{ name: string; compose: string }>(`stack:${form.dataset.stackCreate}`);
+    if (!draft) continue;
+    (form.elements.namedItem("name") as HTMLInputElement).value = draft.name;
+    (form.elements.namedItem("compose") as HTMLTextAreaElement).value = draft.compose;
+  }
+}
+
+document.addEventListener("input", (event) => {
+  const form = (event.target as HTMLInputElement).form;
+  if (!form?.dataset.stackCreate) return;
+  const data = fields(form);
+  drafts.write(`stack:${form.dataset.stackCreate}`, { name: data.name, compose: data.compose });
 });
 
 document.addEventListener("input", (event) => {
@@ -96,6 +160,7 @@ document.addEventListener("click", async (event) => {
     const address = form.elements.namedItem("address") as HTMLInputElement;
     address.value = edit.dataset.address ?? "";
     address.placeholder = edit.dataset.detected ? `${edit.dataset.detected} (detected)` : "detected automatically";
+    stored = JSON.stringify(agentConfig(form));
     (document.getElementById("edit-agent") as HTMLDialogElement).showModal();
     return;
   }
@@ -121,6 +186,10 @@ function openFromHash() {
   dialog.querySelector<HTMLElement>("input:not([type=hidden])")?.focus();
 }
 
-new MutationObserver(openFromHash).observe(document.body, { childList: true, subtree: true });
+new MutationObserver(() => {
+  openFromHash();
+  restoreStack();
+}).observe(document.body, { childList: true, subtree: true });
 window.addEventListener("hashchange", openFromHash);
 openFromHash();
+restoreStack();

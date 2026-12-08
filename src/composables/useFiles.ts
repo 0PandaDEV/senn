@@ -2,6 +2,7 @@ import { icon } from "./useIcons.js";
 import { apiError, escapeHtml } from "./useStream.js";
 import { Editor, langFor } from "./useEditor.js";
 import { parseEnv } from "./useEnv.js";
+import { Autosave, drafts, keepalive } from "./useAutosave.js";
 
 type Entry = { name: string; kind: "dir" | "file" | "symlink"; size: number; modified: number };
 
@@ -25,10 +26,12 @@ async function api<T>(agent: string, path: string, init?: RequestInit): Promise<
 }
 
 function post<T>(agent: string, path: string, body: unknown): Promise<T> {
+  const json = JSON.stringify(body);
   return api<T>(agent, path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: json,
+    keepalive: keepalive(json),
   });
 }
 
@@ -54,6 +57,8 @@ function mount(el: HTMLElement) {
   let selected = root;
   let open = "";
   let dirty = false;
+  let base = "";
+  const key = (path: string) => `file:${agent}/${path}`;
   el.classList.add("files");
   el.innerHTML = `
     <div class="files-list">
@@ -117,8 +122,6 @@ function mount(el: HTMLElement) {
     save.disabled = !open || !value;
   };
 
-  const confirmLeave = async () => !dirty || window.ask({ title: "Discard unsaved changes?", confirm: "Discard" });
-
   crumbs.textContent = abs ? disk(root) : root || "/";
 
   const rows = (dir: string, depth: number): string =>
@@ -152,22 +155,27 @@ function mount(el: HTMLElement) {
       await Promise.all([root, ...expanded].map((dir) => load(dir).catch(() => children.delete(dir))));
       draw();
       if (autoOpen && !open) {
+        const unsaved = drafts.under(root ? key(root) : key(""))[0]?.slice(key("").length);
         const compose = (children.get(root) ?? []).find((e) => COMPOSE.includes(e.name));
-        if (compose) await openFile(join(root, compose.name), true);
+        if (unsaved) await openFile(unsaved);
+        if (compose && !open) await openFile(join(root, compose.name));
       }
     } catch (e) {
       entries.innerHTML = `<div class="entry err">${escapeHtml((e as Error).message)}</div>`;
     }
   }
 
-  async function openFile(path: string, force = false) {
-    if (!force && !(await confirmLeave())) return;
+  async function openFile(path: string) {
+    await auto.flush();
     try {
       const data = await api<{ content: string }>(agent, `/file?path=${encodeURIComponent(path)}`);
       open = path;
       text.setPath(path);
       text.setVars(null);
-      text.value = data.content;
+      const draft = drafts.read<{ content: string; base: string }>(key(path));
+      const restore = !!draft && draft.content !== data.content;
+      base = data.content;
+      text.value = restore ? draft.content : data.content;
       text.disabled = false;
       void envFor(path).then((vars) => {
         if (open === path) text.setVars(path.endsWith("/.env") ? null : vars);
@@ -175,7 +183,11 @@ function mount(el: HTMLElement) {
       name.textContent = disk(path);
       name.classList.remove("muted");
       error.hidden = true;
-      setDirty(false);
+      setDirty(restore);
+      auto.cancel();
+      if (!restore) drafts.drop(key(path));
+      else if (draft.base === data.content) auto.touch();
+      else window.toast(`${disk(path)} changed on disk. Showing your unsaved edit, save to overwrite.`);
       for (const row of entries.querySelectorAll<HTMLElement>(".entry")) row.classList.toggle("open", row.dataset.file === path);
       const parent = path.split("/").slice(0, -1).join("/");
       if (parent.length >= root.length) selected = parent;
@@ -184,22 +196,49 @@ function mount(el: HTMLElement) {
     }
   }
 
-  async function saveFile() {
-    if (!open || !dirty) return;
-    save.disabled = true;
+  async function write(): Promise<boolean> {
+    if (!open || !dirty) return true;
+    const path = open;
+    const content = text.value;
     try {
-      const saved = await post<{ path?: string }>(agent, "/file", { path: open, content: text.value, validate: true });
+      await post(agent, "/file", { path, content, validate: true });
+    } catch (e) {
+      if (open !== path) window.toast(`${disk(path)} not saved: ${(e as Error).message}`);
+      else {
+        error.textContent = (e as Error).message;
+        error.hidden = false;
+      }
+      return false;
+    }
+    if (open === path && text.value === content) {
+      drafts.drop(key(path));
       error.hidden = true;
       setDirty(false);
-      if (open.endsWith(".env")) envs.delete(open.split("/")[0]!);
-      window.toast(`Saved ${saved?.path ?? disk(open)}`, "success");
-      void window.revalidate();
-    } catch (e) {
-      error.textContent = (e as Error).message;
-      error.hidden = false;
-      save.disabled = false;
+    } else if (open === path) {
+      drafts.write(key(path), { content: text.value, base: content });
+    } else if (drafts.read<{ content: string }>(key(path))?.content === content) {
+      drafts.drop(key(path));
     }
+    if (open === path) base = content;
+    if (path.endsWith(".env")) envs.delete(path.split("/")[0]!);
+    document.dispatchEvent(new CustomEvent("senn:saved", { detail: { agent, path, content, source: el } }));
+    void window.revalidate();
+    return true;
   }
+
+  const auto = new Autosave(write);
+
+  const onSaved = (event: Event) => {
+    if (!el.isConnected) {
+      document.removeEventListener("senn:saved", onSaved);
+      return;
+    }
+    const detail = (event as CustomEvent<{ agent: string; path: string; content: string; source: HTMLElement }>).detail;
+    if (detail.source === el || detail.agent !== agent || detail.path !== open || dirty) return;
+    base = detail.content;
+    text.value = detail.content;
+  };
+  document.addEventListener("senn:saved", onSaved);
 
   el.addEventListener("click", async (event) => {
     const t = event.target as HTMLElement;
@@ -208,7 +247,9 @@ function mount(el: HTMLElement) {
       const path = del.dataset.del!;
       if (!(await window.ask({ title: `Delete ${path}?`, message: "This cannot be undone.", confirm: "Delete" }))) return;
       try {
+        await auto.flush();
         await post(agent, "/fs/remove", { path });
+        for (const entry of drafts.under(key(path))) drafts.drop(entry);
         for (const dir of [...expanded]) {
           if (dir === path || dir.startsWith(`${path}/`)) expanded.delete(dir);
         }
@@ -231,12 +272,18 @@ function mount(el: HTMLElement) {
     const ren = t.closest<HTMLElement>("[data-ren]");
     if (ren) {
       const from = ren.dataset.ren!;
-      const base = from.split("/").slice(0, -1).join("/");
+      const parent = from.split("/").slice(0, -1).join("/");
       const next = await window.askText({ title: "Rename", value: from.split("/").pop(), confirm: "Rename" });
       if (!next || next.includes("/")) return;
       try {
-        await post(agent, "/fs/rename", { from, to: join(base, next) });
-        if (open === from) open = join(base, next);
+        await auto.flush();
+        const to = join(parent, next);
+        await post(agent, "/fs/rename", { from, to });
+        drafts.move(key(from), key(to));
+        if (open === from || open.startsWith(`${from}/`)) {
+          open = to + open.slice(from.length);
+          name.textContent = disk(open);
+        }
         for (const dir of [...expanded]) {
           if (dir === from || dir.startsWith(`${from}/`)) expanded.delete(dir);
         }
@@ -275,7 +322,7 @@ function mount(el: HTMLElement) {
       return;
     }
     const act = t.closest<HTMLElement>("[data-act]")?.dataset.act;
-    if (act === "save") void saveFile();
+    if (act === "save") void auto.now();
     if (act === "new-file" || act === "new-dir") {
       const label = act === "new-file" ? "File name" : "Folder name";
       const entry = await window.askText({ title: label, confirm: "Create" });
@@ -286,7 +333,7 @@ function mount(el: HTMLElement) {
         else await post(agent, "/file", { path, content: "", validate: false });
         expanded.add(selected);
         await list();
-        if (act === "new-file") await openFile(path, true);
+        if (act === "new-file") await openFile(path);
         void window.revalidate();
       } catch (e) {
         window.toast((e as Error).message);
@@ -294,15 +341,18 @@ function mount(el: HTMLElement) {
     }
   });
 
-  text.onInput(() => setDirty(true));
+  text.onInput(() => {
+    if (!open) return;
+    setDirty(true);
+    drafts.write(key(open), { content: text.value, base });
+    auto.touch();
+  });
+  text.textarea.addEventListener("blur", () => void auto.flush());
   text.textarea.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "s") {
       event.preventDefault();
-      void saveFile();
+      void auto.now();
     }
-  });
-  window.addEventListener("beforeunload", (event) => {
-    if (dirty && el.isConnected) event.preventDefault();
   });
 
   void list(true);

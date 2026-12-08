@@ -1,6 +1,7 @@
 import { icon } from "./useIcons.js";
 import { apiError, escapeHtml } from "./useStream.js";
 import { Editor, refs } from "./useEditor.js";
+import { Autosave, drafts, keepalive } from "./useAutosave.js";
 
 type Line = {
   raw: string;
@@ -79,6 +80,10 @@ function mount(el: HTMLElement) {
   let tree: { path: string; content: string }[] = [];
   let current = "";
   let fileDirty = false;
+  let envBase = "";
+  const bases = new Map<string, string>();
+  const envKey = `env:${agent}/${envPath}`;
+  const fileKey = (path: string) => `file:${agent}/${stack}/${path}`;
 
   el.classList.add("env");
   el.innerHTML = `
@@ -87,7 +92,7 @@ function mount(el: HTMLElement) {
       <div class="env-actions">
         <button type="button" class="button" data-env-add>Add variable</button>
         <button type="button" class="button" data-env-save disabled>Save</button>
-        <button type="button" class="button primary" data-env-apply title="Save unsaved changes and run compose up">Redeploy</button>
+        <button type="button" class="button primary" data-env-apply title="Save pending changes and run compose up">Redeploy</button>
       </div>
     </div>
     <div class="env-missing" hidden></div>
@@ -206,7 +211,12 @@ function mount(el: HTMLElement) {
     editor.setPath(path);
     editor.value = file?.content ?? "";
     editor.disabled = !file;
-    setFileDirty(false);
+    const draft = file ? drafts.read<{ content: string; base: string }>(fileKey(path)) : null;
+    setFileDirty(!!draft);
+    fileAuto.cancel();
+    if (!draft) return;
+    if (draft.base === bases.get(path)) fileAuto.touch();
+    else window.toast(`${path} changed on disk. Showing your unsaved edit, save to overwrite.`);
   }
 
   async function loadTree() {
@@ -215,6 +225,13 @@ function mount(el: HTMLElement) {
     } catch {
       tree = [];
     }
+    for (const file of tree) {
+      bases.set(file.path, file.content);
+      const draft = drafts.read<{ content: string }>(fileKey(file.path));
+      if (!draft) continue;
+      if (draft.content === file.content) drafts.drop(fileKey(file.path));
+      else file.content = draft.content;
+    }
     pick.innerHTML = tree.map((f) => `<option value="${escapeHtml(f.path)}">${escapeHtml(f.path)}</option>`).join("");
     const first = tree.find((f) => f.path === composeName)?.path ?? tree[0]?.path ?? "";
     pick.value = first;
@@ -222,106 +239,175 @@ function mount(el: HTMLElement) {
   }
 
   async function load() {
+    let content = "";
     try {
-      const data = await fetchJson<{ content: string }>(`/api/hosts/${agent}/file?path=${encodeURIComponent(envPath)}`);
-      lines = parseEnv(data.content);
+      content = (await fetchJson<{ content: string }>(`/api/hosts/${agent}/file?path=${encodeURIComponent(envPath)}`)).content;
       exists = true;
     } catch (e) {
       if (!/No such file|not found/i.test((e as Error).message)) {
         body.innerHTML = `<div class="banner bad">${escapeHtml((e as Error).message)}</div>`;
         return;
       }
-      lines = [];
       exists = false;
     }
+    envBase = content;
+    lines = parseEnv(content);
     rows = lines
       .map((l, i) => ({ l, i }))
       .filter(({ l }) => l.key !== undefined)
       .map(({ l, i }) => ({ id: nextId++, key: l.key!, value: l.value ?? "", line: i, origKey: l.key!, origValue: l.value ?? "", quote: l.quote ?? "", prefix: l.prefix ?? "" }));
-    setDirty(false);
+    const draft = drafts.read<{ lines: Line[]; rows: Row[]; base: string }>(envKey);
+    if (draft) {
+      const server = { lines, rows };
+      lines = draft.lines;
+      rows = draft.rows;
+      if (!invalid() && build() === content) {
+        ({ lines, rows } = server);
+        drafts.drop(envKey);
+        setDirty(false);
+      } else {
+        nextId = Math.max(nextId, ...rows.map((r) => r.id + 1));
+        setDirty(true);
+        if (draft.base === content) varsAuto.touch();
+        else window.toast(".env changed on disk. Showing your unsaved edit, save to overwrite.");
+      }
+    } else setDirty(false);
     render();
   }
 
-  async function post(path: string, content: string, validate: boolean): Promise<string | undefined> {
+  async function post(path: string, content: string, validate: boolean): Promise<void> {
+    const json = JSON.stringify({ path, content, validate });
     const res = await fetch(`/api/hosts/${agent}/file`, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path, content, validate }),
+      body: json,
+      keepalive: keepalive(json),
     });
     if (!res.ok) throw new Error(await apiError(res));
-    return ((await res.json()) as { path?: string }).path;
+    document.dispatchEvent(new CustomEvent("senn:saved", { detail: { agent, path, content, source: el } }));
   }
 
-  async function persist(): Promise<boolean> {
+  function invalid(): string {
     const seen = new Set<string>();
     for (const r of rows) {
-      if (!r.key) continue;
-      if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(r.key)) {
-        window.toast(`"${r.key}" is not a valid variable name`);
-        return false;
+      if (!r.key) {
+        if (r.line >= 0) return "A variable name is empty";
+        continue;
       }
-      if (seen.has(r.key)) {
-        window.toast(`${r.key} is defined twice`);
-        return false;
-      }
+      if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(r.key)) return `"${r.key}" is not a valid variable name`;
+      if (seen.has(r.key)) return `${r.key} is defined twice`;
       seen.add(r.key);
     }
-    rows = rows.filter((r) => r.key || r.line >= 0);
+    return "";
+  }
+
+  const remember = () => {
+    setDirty(true);
+    drafts.write(envKey, { lines, rows, base: envBase });
+    varsAuto.touch();
+  };
+
+  async function persist(): Promise<boolean> {
+    if (!dirty || invalid()) return !dirty;
+    const written = rows.filter((r) => r.key);
+    const content = build();
     try {
-      const saved = await post(envPath, build(), false);
-      window.toast(`Saved ${saved ?? `${dir}/.env`}`, "success");
-      await load();
-      return true;
+      await post(envPath, content, false);
     } catch (e) {
       window.toast((e as Error).message);
       return false;
     }
+    envBase = content;
+    exists = true;
+    lines = parseEnv(content);
+    const keyed = lines.flatMap((l, i) => (l.key === undefined ? [] : [i]));
+    written.forEach((r, i) => {
+      const line = lines[keyed[i]!]!;
+      Object.assign(r, { line: keyed[i], origKey: line.key, origValue: line.value ?? "", quote: line.quote ?? "", prefix: line.prefix ?? "" });
+    });
+    if (!invalid() && build() === content) {
+      drafts.drop(envKey);
+      setDirty(false);
+    } else drafts.write(envKey, { lines, rows, base: envBase });
+    return true;
   }
 
   async function saveFile(): Promise<boolean> {
     if (!current || !fileDirty) return true;
-    fileSave.disabled = true;
+    const path = current;
+    const content = editor.value;
     try {
-      const saved = await post(`${stack}/${current}`, editor.value, current === composeName);
-      setFileDirty(false);
-      window.toast(`Saved ${saved ?? current}`, "success");
-      void window.revalidate();
-      return true;
+      await post(`${stack}/${path}`, content, path === composeName);
     } catch (e) {
-      window.toast((e as Error).message);
-      fileSave.disabled = false;
+      window.toast(`${path} not saved: ${(e as Error).message}`);
       return false;
     }
+    bases.set(path, content);
+    if (current !== path || editor.value === content) {
+      if (drafts.read<{ content: string }>(fileKey(path))?.content === content) drafts.drop(fileKey(path));
+      if (current === path) setFileDirty(false);
+    } else drafts.write(fileKey(path), { content: editor.value, base: content });
+    void window.revalidate();
+    return true;
   }
+
+  const varsAuto = new Autosave(persist);
+  const fileAuto = new Autosave(saveFile);
+
+  async function saveVars() {
+    const problem = invalid();
+    if (problem) window.toast(problem);
+    else await varsAuto.now();
+  }
+
+  const onSaved = (event: Event) => {
+    if (!el.isConnected) {
+      document.removeEventListener("senn:saved", onSaved);
+      return;
+    }
+    const detail = (event as CustomEvent<{ agent: string; path: string; content: string; source: HTMLElement }>).detail;
+    if (detail.source === el || detail.agent !== agent || !detail.path.startsWith(`${stack}/`)) return;
+    if (detail.path === envPath) {
+      if (!dirty) void load();
+      return;
+    }
+    const path = detail.path.slice(stack.length + 1);
+    const file = tree.find((f) => f.path === path);
+    if (!file || drafts.read(fileKey(path))) return;
+    file.content = detail.content;
+    bases.set(path, detail.content);
+    if (current === path) editor.value = detail.content;
+    refresh();
+  };
+  document.addEventListener("senn:saved", onSaved);
 
   editor.onInput(() => {
     const file = tree.find((f) => f.path === current);
-    if (file) file.content = editor.value;
+    if (!file) return;
+    file.content = editor.value;
     setFileDirty(true);
+    drafts.write(fileKey(current), { content: editor.value, base: bases.get(current) });
+    fileAuto.touch();
     refresh();
   });
 
+  editor.textarea.addEventListener("blur", () => void fileAuto.flush());
   editor.textarea.addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "s") {
       event.preventDefault();
-      void saveFile();
+      void fileAuto.now();
     }
   });
 
-  let shown = "";
-  pick.addEventListener("focus", () => (shown = current));
   pick.addEventListener("change", async () => {
     const next = pick.value;
-    if (fileDirty && !(await window.ask({ title: "Discard unsaved changes?", message: `${shown} has unsaved changes.`, confirm: "Discard" }))) {
-      pick.value = shown;
-      return;
-    }
-    if (fileDirty) {
-      await loadTree();
-      pick.value = next;
-    }
+    await fileAuto.flush();
     show(next);
+  });
+
+  body.addEventListener("focusout", (event) => {
+    if (!body.contains(event.relatedTarget as Node | null)) void varsAuto.flush();
   });
 
   el.addEventListener("input", (event) => {
@@ -331,7 +417,7 @@ function mount(el: HTMLElement) {
     if (!row) return;
     if (input.classList.contains("env-key")) row.key = input.value.trim();
     if (input.classList.contains("env-val")) row.value = input.value;
-    setDirty(true);
+    remember();
     refresh();
   });
 
@@ -341,7 +427,6 @@ function mount(el: HTMLElement) {
       rows.push({ id: nextId++, key: "", value: "", line: -1, origKey: "", origValue: "", quote: "", prefix: "" });
       render();
       body.querySelector<HTMLInputElement>(".env-row:last-child .env-key")?.focus();
-      setDirty(true);
       return;
     }
     const fill = t.closest<HTMLElement>("[data-env-fill]");
@@ -349,7 +434,7 @@ function mount(el: HTMLElement) {
       rows.push({ id: nextId++, key: fill.dataset.envFill!, value: "", line: -1, origKey: "", origValue: "", quote: "", prefix: "" });
       render();
       body.querySelector<HTMLInputElement>(".env-row:last-child .env-val")?.focus();
-      setDirty(true);
+      remember();
       return;
     }
     const del = t.closest<HTMLElement>("[data-env-del]");
@@ -357,20 +442,17 @@ function mount(el: HTMLElement) {
       const id = Number(del.closest<HTMLElement>("[data-row]")?.dataset.row);
       rows = rows.filter((r) => r.id !== id);
       render();
-      setDirty(true);
+      remember();
       return;
     }
-    if (t.closest("[data-env-file-save]")) void saveFile();
-    if (t.closest("[data-env-save]")) void persist();
+    if (t.closest("[data-env-file-save]")) void fileAuto.now();
+    if (t.closest("[data-env-save]")) void saveVars();
     if (t.closest("[data-env-apply]")) {
-      if (!(await saveFile())) return;
-      if (dirty && !(await persist())) return;
+      await fileAuto.now();
+      await saveVars();
+      if (fileDirty || dirty) return;
       void window.runJob(`/api/hosts/${agent}/stacks/${encodeURIComponent(stack)}/up`, `${stack} · redeploy`);
     }
-  });
-
-  window.addEventListener("beforeunload", (event) => {
-    if ((dirty || fileDirty) && el.isConnected) event.preventDefault();
   });
 
   void Promise.all([load(), loadTree()]).then(refresh);
