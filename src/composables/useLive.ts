@@ -163,13 +163,19 @@ type LiveMessage = { t: string; [key: string]: unknown };
 
 declare global {
   interface Window {
-    onLive(handler: (message: LiveMessage) => void): void;
+    onLive(handler: (message: LiveMessage) => void): () => void;
     liveSub(agent: string | null): void;
   }
 }
 
 const handlers: ((message: LiveMessage) => void)[] = [];
-window.onLive = (handler) => void handlers.push(handler);
+window.onLive = (handler) => {
+  handlers.push(handler);
+  return () => {
+    const at = handlers.indexOf(handler);
+    if (at >= 0) handlers.splice(at, 1);
+  };
+};
 
 let current: WebSocket | null = null;
 let reconnected = false;

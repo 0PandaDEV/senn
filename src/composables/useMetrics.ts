@@ -200,7 +200,7 @@ class Panel {
   );
   private picker!: TimePicker;
   private scope: Scope;
-  private handler: (m: { t: string; [key: string]: unknown }) => void;
+  private unlisten: () => void;
   private onVisible = () => {
     if (!document.hidden && this.isLive() && this.refresh !== "off") void this.load();
   };
@@ -217,11 +217,10 @@ class Panel {
     this.refresh = saved.refresh;
     el.classList.add("metrics");
     this.build();
-    this.handler = (m) => {
+    this.unlisten = window.onLive((m) => {
       if (m.t === "sample") this.append(m as unknown as Sample);
       else if (m.t === "open" && this.isLive() && this.refresh !== "off") void this.load();
-    };
-    window.onLive((m) => this.handler(m));
+    });
     window.liveSub(host);
     document.addEventListener("visibilitychange", this.onVisible);
     void this.load();
@@ -235,7 +234,7 @@ class Panel {
     clearInterval(this.timer);
     document.removeEventListener("visibilitychange", this.onVisible);
     this.picker.destroy();
-    this.handler = () => {};
+    this.unlisten();
     window.liveSub(null);
   }
 

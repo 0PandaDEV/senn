@@ -367,7 +367,7 @@ function mount(root: HTMLElement) {
 
   const following = () => !document.hidden && refresh !== "off" && isNow(range.to) && (traffic || pin.checked);
 
-  window.onLive((message) => {
+  const unlisten = window.onLive((message) => {
     if (message.t !== "hub" || message.kind !== "logs") return;
     if (host.value && message.agent !== host.value) return;
     if (traffic && !(message.data as { http?: boolean } | null)?.http) return;
@@ -376,6 +376,7 @@ function mount(root: HTMLElement) {
 
   const stop = () => {
     life.abort();
+    unlisten();
     clearInterval(timer);
     clearTimeout(typing);
     abort?.abort();
