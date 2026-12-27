@@ -8,7 +8,7 @@ const font = () => `${0.75 * parseFloat(getComputedStyle(document.documentElemen
 const PAD = { top: 10, right: 12, bottom: 28 };
 const GUTTER = 72;
 const charts = new Set<Chart>();
-const X_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800, 1209600, 2592000];
+const X_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 259200, 604800, 1209600, 2592000, 7776000, 15552000, 31536000];
 
 function pad(n: number): string {
   return n < 10 ? `0${n}` : String(n);
@@ -102,7 +102,7 @@ function tickStep(span: number, unit: Unit): number {
 function linearScale(min: number, max: number, unit: Unit): Scale {
   let lo = min;
   let hi = max;
-  const least = Math.max(MIN_SPAN[unit], hi * 0.05);
+  const least = hi > 0 ? Math.max(hi * 0.1, MIN_SPAN[unit] * 0.2) : MIN_SPAN[unit];
   if (hi - lo < least) {
     const mid = (lo + hi) / 2;
     lo = mid - least / 2;
@@ -148,9 +148,9 @@ function yScale(lines: Line[], from: number, to: number, unit: Unit, log: boolea
     for (const line of set)
       for (const p of line.points) {
         if (p[0] < from || p[0] > to) continue;
-        if (p[2] < min) min = p[2];
-        if (p[3] > max) max = p[3];
-        for (const v of [p[1], p[2]]) if (v > 0 && v < smallest) smallest = v;
+        if (p[1] < min) min = p[1];
+        if (p[1] > max) max = p[1];
+        if (p[1] > 0 && p[1] < smallest) smallest = p[1];
       }
     return { min, max, smallest };
   };
@@ -167,21 +167,19 @@ function yScale(lines: Line[], from: number, to: number, unit: Unit, log: boolea
   return linearScale(Math.max(0, min), Math.max(0, max), unit);
 }
 
-function xTicks(span: Span, width: number): { t: number; label: string }[] {
+function xTicks(span: Span, width: number): { t: number; label: string; major: boolean }[] {
   const range = span.to - span.from;
-  const wanted = Math.max(2, Math.floor(width / 90));
-  const step = X_STEPS.find((s) => range / s <= wanted) ?? X_STEPS[X_STEPS.length - 1]!;
+  const wanted = Math.max(2, Math.floor(width / (range > 2 * 86400 ? 75 : 110)));
+  const least = range > 2 * 86400 ? 86400 : 1;
+  const step = X_STEPS.find((s) => s >= least && range / s <= wanted) ?? X_STEPS[X_STEPS.length - 1]!;
   const offset = -new Date(span.from * 1000).getTimezoneOffset() * 60;
   const first = Math.ceil((span.from + offset) / step) * step - offset;
-  const dated = range > 36 * 3600;
-  const out: { t: number; label: string }[] = [];
+  const out: { t: number; label: string; major: boolean }[] = [];
   for (let t = first; t <= span.to; t += step) {
     const date = new Date(t * 1000);
-    let label: string;
-    if (step >= 86400) label = day(date);
-    else if (dated) label = `${day(date)} ${clock(date, false)}`;
-    else label = clock(date, step < 60);
-    out.push({ t, label });
+    const midnight = date.getHours() === 0 && date.getMinutes() === 0 && date.getSeconds() === 0;
+    const major = step < 86400 && midnight;
+    out.push({ t, major, label: step >= 86400 || major ? day(date) : clock(date, step < 60) });
   }
   return out;
 }
@@ -232,6 +230,7 @@ export class Chart {
   private cursor: number | null = null;
   private drag: { x0: number; x1: number } | null = null;
   private queued = false;
+  private stale = true;
   private overlayQueued = false;
   private geo: Geo | null = null;
   private left = GUTTER;
@@ -291,11 +290,13 @@ export class Chart {
     this.lines = lines;
     this.span = span;
     if (resort) this.resort = true;
+    this.stale = true;
     this.draw();
   }
 
   setSpan(span: Span) {
     this.span = span;
+    this.stale = true;
     this.draw();
   }
 
@@ -318,6 +319,7 @@ export class Chart {
 
   updateLegend() {
     this.resort = true;
+    this.stale = true;
     this.draw();
   }
 
@@ -512,7 +514,8 @@ export class Chart {
     this.queued = true;
     requestAnimationFrame(() => {
       this.queued = false;
-      this.renderLegend(this.resort);
+      if (this.stale) this.renderLegend(this.resort);
+      this.stale = false;
       this.resort = false;
       this.paint();
       this.paintOverlay();
@@ -520,7 +523,7 @@ export class Chart {
   }
 
   private drawOverlay() {
-    if (this.overlayQueued || this.queued) return;
+    if (this.overlayQueued) return;
     this.overlayQueued = true;
     requestAnimationFrame(() => {
       this.overlayQueued = false;
@@ -584,8 +587,15 @@ export class Chart {
       ctx.moveTo(x, y1);
       ctx.lineTo(x, y1 + 4);
       ctx.stroke();
+      if (tick.major) {
+        ctx.beginPath();
+        ctx.moveTo(x, y0);
+        ctx.lineTo(x, y1);
+        ctx.stroke();
+      }
+      ctx.fillStyle = tick.major ? text : muted;
       const half = ctx.measureText(tick.label).width / 2;
-      if (x - half >= 0 && x + half <= w) ctx.fillText(tick.label, x, y1 + 10);
+      ctx.fillText(tick.label, Math.min(Math.max(x, half), w - half), y1 + 10);
     }
 
     ctx.save();
@@ -593,6 +603,7 @@ export class Chart {
     ctx.rect(x0, y0 - 2, x1 - x0, y1 - y0 + 4);
     ctx.clip();
     const gap = Math.max(step * 2.5, 5);
+    const filled = visible.filter((l) => !l.dashed).length <= 2;
     for (const line of visible) {
       const segments: Point[][] = [];
       let current: Point[] = [];
@@ -607,19 +618,20 @@ export class Chart {
       }
       if (current.length) segments.push(current);
       for (const seg of segments) {
-        if (seg.length === 1) {
+        if (X(seg[seg.length - 1]![0]) - X(seg[0]![0]) < 4) {
           ctx.fillStyle = line.color;
           ctx.beginPath();
           ctx.arc(X(seg[0]![0]), Y(seg[0]![1]), 2, 0, Math.PI * 2);
           ctx.fill();
           continue;
         }
-        if (step > 1 && seg.some((p) => p[3] > p[2])) {
-          ctx.globalAlpha = 0.22;
+        if (filled && !line.dashed) {
+          ctx.globalAlpha = 0.18;
           ctx.fillStyle = line.color;
           ctx.beginPath();
-          seg.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[3])) : ctx.moveTo(X(p[0]), Y(p[3]))));
-          for (let i = seg.length - 1; i >= 0; i--) ctx.lineTo(X(seg[i]![0]), Y(seg[i]![2]));
+          ctx.moveTo(X(seg[0]![0]), y1);
+          for (const p of seg) ctx.lineTo(X(p[0]), Y(p[1]));
+          ctx.lineTo(X(seg[seg.length - 1]![0]), y1);
           ctx.closePath();
           ctx.fill();
           ctx.globalAlpha = 1;

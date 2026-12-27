@@ -38,14 +38,23 @@
   }
 
   .chart-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     gap: var(--space-16);
+
+    > * {
+      flex: 1 1 100%;
+    }
+
+    > .chart:not(.wide) {
+      flex-basis: min(100%, 28rem);
+    }
   }
 
   .chart {
     --grid: rgb(255 255 255 / 6%);
     display: grid;
+    align-content: start;
     gap: var(--space-16);
     min-width: 0;
     padding: var(--space-16);
@@ -195,6 +204,7 @@
   }
 
   .chart-tip {
+    contain: layout style;
     position: absolute;
     z-index: 2;
     display: grid;

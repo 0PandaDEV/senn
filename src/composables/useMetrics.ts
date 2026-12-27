@@ -18,7 +18,9 @@ type Reply = { step: number; series: Series[] };
 
 const PALETTE = ["#7aa7ff", "#46c27f", "#e3a857", "#d98fb4", "#6ccbd9", "#c58ae0", "#b5c46c", "#f0706d"];
 const STEPS = [1, 2, 3, 5, 6, 10, 15, 20, 30, 60, 120, 180, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
-const BUDGET = 3600;
+const RAW_RANGE = 900;
+const POINT_WIDTH = 1.5;
+const LIVE_STEP = 60;
 const KEY = "senn:range";
 
 const d = (id: string, metric: string, label: string, extra: Partial<Def> = {}): Def => ({ id, metric, label, ...extra });
@@ -33,6 +35,7 @@ const bits = (extra: Partial<Def> = {}): Partial<Def> => ({ scale: 8, ...extra }
 const SETS: Record<string, ChartDef[]> = {
   host: [
     chart("CPU", "CPU", "percent", [d("cpu", host("cpu_percent"), "CPU")]),
+    chart("CPU", "Load average", "number", [d("l1", host("load1"), "1 min"), d("l5", host("load5"), "5 min"), d("l15", host("load15"), "15 min")]),
     chart("CPU", "CPU breakdown", "percent", [
       d("user", host("cpu_user_percent"), "User"),
       d("system", host("cpu_system_percent"), "System"),
@@ -40,7 +43,6 @@ const SETS: Record<string, ChartDef[]> = {
       d("steal", host("cpu_steal_percent"), "Steal"),
       d("irq", host("cpu_irq_percent"), "IRQ"),
     ]),
-    chart("CPU", "Load average", "number", [d("l1", host("load1"), "1 min"), d("l5", host("load5"), "5 min"), d("l15", host("load15"), "15 min")]),
     chart("CPU", "Pressure", "percent", [
       d("pc", host("pressure_cpu_percent"), "CPU"),
       d("pm", host("pressure_memory_percent"), "Memory"),
@@ -122,7 +124,7 @@ const SETS: Record<string, ChartDef[]> = {
   ],
 };
 
-type Slot = { chart: Chart; def: ChartDef; lines: Map<string, Line>; order: string[]; visible: boolean; onScreen: boolean; dirty: boolean; loaded: boolean; blank: boolean };
+type Slot = { chart: Chart; def: ChartDef; lines: Map<string, Line>; order: string[]; visible: boolean; onScreen: boolean; dirty: boolean; loaded: boolean; blank: boolean; step: number };
 
 function seconds(): number {
   return Date.now() / 1000;
@@ -166,6 +168,7 @@ const MODES: Refresh[] = ["live", "off", "5", "10", "30", "60", "300"];
 
 class Panel {
   private slots: Slot[] = [];
+  private pending = new WeakMap<Line, { start: number; values: number[] }>();
   private range: RangeExpr = DEFAULT;
   private refresh: Refresh = "live";
   private span: Span = { from: 0, to: 1, step: 1 };
@@ -181,7 +184,7 @@ class Panel {
       const slot = this.owners.get(entry.target);
       if (!slot) continue;
       slot.onScreen = entry.isIntersecting;
-      if (slot.onScreen && slot.loaded && !slot.dirty) slot.chart.setLines([...slot.lines.values()], this.span, false);
+      if (slot.onScreen && slot.loaded && !slot.dirty) slot.chart.setLines([...slot.lines.values()], this.spanOf(slot), false);
     }
   });
   private observer = new IntersectionObserver(
@@ -339,7 +342,8 @@ class Panel {
         grid.append(heading);
       }
       const chart = new Chart(grid, { title: def.title, unit: def.unit, log: def.log });
-      const slot: Slot = { chart, def, lines: new Map(), order: [], visible: false, onScreen: false, dirty: true, loaded: false, blank: false };
+      const slot: Slot = { chart, def, lines: new Map(), order: [], visible: false, onScreen: false, dirty: true, loaded: false, blank: false, step: 1 };
+      chart.el.classList.toggle("wide", def.defs.length > 3 || def.defs.some((d) => d.by === "container" || d.by === "service"));
       this.observer.observe(chart.el);
       this.screen.observe(chart.el);
       this.owners.set(chart.el, slot);
@@ -359,8 +363,13 @@ class Panel {
     void this.load();
   }
 
-  private stepFor(from: number, to: number): number {
-    return STEPS.find((s) => s >= (to - from) / BUDGET) ?? STEPS[STEPS.length - 1]!;
+  private stepFor(from: number, to: number, width: number): number {
+    const wanted = to - from <= RAW_RANGE + 1 ? 1 : (to - from) / Math.max(100, width / POINT_WIDTH);
+    return STEPS.find((s) => s >= wanted) ?? STEPS[STEPS.length - 1]!;
+  }
+
+  private spanOf(slot: Slot): Span {
+    return { ...this.span, step: slot.step };
   }
 
   private tick() {
@@ -370,7 +379,7 @@ class Panel {
       return;
     }
     const age = seconds() - this.loadedAt;
-    const limit = this.refresh === "live" ? (this.span.step <= 5 ? 120 : Math.max(15, this.span.step)) : Number(this.refresh);
+    const limit = this.refresh === "live" ? (this.span.step <= LIVE_STEP ? 120 : this.span.step) : Number(this.refresh);
     if (age >= limit) void this.load();
   }
 
@@ -380,7 +389,7 @@ class Panel {
     this.abort = abort;
     this.dirty = false;
     const [from, to] = this.window();
-    const step = this.stepFor(from, to);
+    const step = this.stepFor(from, to, this.el.clientWidth);
     this.loadedAt = seconds();
     this.query = { from, to, step, signal: abort.signal };
     for (const slot of this.slots) {
@@ -394,7 +403,7 @@ class Panel {
     const q = this.query;
     if (!q) return;
     slot.dirty = false;
-    await this.loadSlot(slot, q.from, q.to, q.step, q.signal);
+    await this.loadSlot(slot, q.from, q.to, this.stepFor(q.from, q.to, slot.chart.width), q.signal);
     slot.loaded = true;
   }
 
@@ -440,12 +449,13 @@ class Panel {
       }
       slot.lines = lines;
       slot.order = order;
-      this.span = { from, to, step: used };
+      this.span = { from, to, step: this.query?.step ?? used };
+      slot.step = used;
       const has = [...lines.values()].some((l) => l.points.length);
       slot.blank = !has;
       slot.chart.note(null);
       slot.chart.empty(has ? null : (slot.def.hint ?? "No data in this range"));
-      slot.chart.setLines([...lines.values()], this.span);
+      slot.chart.setLines([...lines.values()], this.spanOf(slot));
     } catch (error) {
       if (signal.aborted) return;
       slot.lines = new Map();
@@ -456,7 +466,7 @@ class Panel {
   }
 
   private append(sample: Sample) {
-    if (!this.isLive() || this.refresh !== "live" || this.span.step > 5 || !this.visible() || sample.agent !== this.host) return;
+    if (!this.isLive() || this.refresh !== "live" || this.span.step > LIVE_STEP || !this.visible() || sample.agent !== this.host) return;
     const t = sample.ts / 1000;
     const length = this.span.to - this.span.from;
     this.span = { from: t - length, to: t, step: this.span.step };
@@ -478,7 +488,16 @@ class Panel {
           const v = value * scale;
           const last = line.points[line.points.length - 1];
           if (last && last[0] >= t) continue;
-          line.points.push([t, v, v, v]);
+          let held = this.pending.get(line);
+          if (held && t - held.start < slot.step) {
+            held.values.push(v);
+            line.points.pop();
+          } else {
+            held = { start: t, values: [v] };
+            this.pending.set(line, held);
+          }
+          const { values } = held;
+          line.points.push([t, values.reduce((a, b) => a + b, 0) / values.length, Math.min(...values), Math.max(...values)]);
         }
       });
       for (const line of slot.lines.values()) {
@@ -489,11 +508,11 @@ class Panel {
       if (slot.blank && [...slot.lines.values()].some((l) => l.points.length)) {
         slot.blank = false;
         slot.chart.empty(null);
-        slot.chart.setLines([...slot.lines.values()], this.span, false);
+        slot.chart.setLines([...slot.lines.values()], this.spanOf(slot), false);
       }
       if (!slot.onScreen) continue;
-      if (slot.lines.size !== known || this.appended % 5 === 0) slot.chart.setLines([...slot.lines.values()], this.span, false);
-      else slot.chart.setSpan(this.span);
+      if (slot.lines.size !== known || this.appended % 5 === 0) slot.chart.setLines([...slot.lines.values()], this.spanOf(slot), false);
+      else slot.chart.setSpan(this.spanOf(slot));
     }
   }
 }
