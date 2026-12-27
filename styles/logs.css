@@ -305,6 +305,8 @@
   }
 
   .history-world {
+    position: relative;
+    overflow: hidden;
     width: 100%;
     aspect-ratio: 1000 / 634;
     opacity: 0;
@@ -317,6 +319,10 @@
 
     &.ready {
       opacity: 1;
+    }
+
+    canvas {
+      position: absolute;
     }
   }
 

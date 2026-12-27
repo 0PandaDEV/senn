@@ -34,15 +34,22 @@ let library: Promise<Library> | null = null;
 
 function load(): Promise<Library> {
   if (!library) {
-    const css = document.createElement("link");
-    css.rel = "stylesheet";
-    css.href = `${LIBRARY}/maplibre-gl.css`;
-    document.head.append(css);
     const path = `${LIBRARY}/maplibre-gl.mjs`;
     library = import(path) as Promise<Library>;
     library.catch(() => (library = null));
   }
   return library;
+}
+
+function styled(box: HTMLElement): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const css = document.createElement("link");
+    css.rel = "stylesheet";
+    css.href = `${LIBRARY}/maplibre-gl.css`;
+    css.onload = () => resolve();
+    css.onerror = () => reject(new Error("Could not load the map"));
+    box.append(css);
+  });
 }
 
 function solid(value: string): string {
@@ -66,7 +73,7 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
   let started = false;
 
   const start = async () => {
-    const { Map: Gl } = await load();
+    const [{ Map: Gl }] = await Promise.all([load(), styled(box)]);
     if (!view.isConnected) return;
     const style = getComputedStyle(box);
     const color = (key: string) => solid(style.getPropertyValue(key).trim());
