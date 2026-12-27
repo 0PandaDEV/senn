@@ -273,7 +273,7 @@ fn journal_item(entry: &Value) -> Option<Item> {
         line: LogLine {
             t,
             source: "host".into(),
-            proxy: proxy(&name).unwrap_or_default(),
+            proxy: proxy(&unit).unwrap_or_default(),
             name,
             stack: String::new(),
             service: unit,
@@ -324,5 +324,27 @@ async fn journal(mut cursor: Option<String>, tx: mpsc::Sender<Item>) {
             cursor = None;
         }
         tokio::time::sleep(RETRY).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::journal_item;
+
+    #[test]
+    fn only_the_system_unit_marks_a_host_line_as_proxy() {
+        let entry = |unit: &str| {
+            serde_json::json!({
+                "__CURSOR": "c",
+                "__REALTIME_TIMESTAMP": "1800000000000000",
+                "_SYSTEMD_UNIT": unit,
+                "SYSLOG_IDENTIFIER": "nginx",
+                "MESSAGE": "x",
+            })
+        };
+        let proxy = |unit| journal_item(&entry(unit)).unwrap().line.proxy;
+        assert_eq!(proxy("nginx.service"), "nginx");
+        assert_eq!(proxy("user@1000.service"), "");
+        assert_eq!(proxy("session-3.scope"), "");
     }
 }

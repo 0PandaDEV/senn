@@ -63,11 +63,15 @@ fn row(host: &str, line: LogLine) -> String {
     ] {
         out.insert(key.into(), json!(value));
     }
+    if out["source"] == "container" {
+        out.insert("container".into(), out["name"].clone());
+    }
     Value::Object(out).to_string()
 }
 
 pub async fn ingest(host: &str, lines: Vec<LogLine>) -> bool {
-    let Ok(endpoint) = url("/insert/jsonline?_stream_fields=host,source,name,stack,service") else {
+    let Ok(endpoint) = url("/insert/jsonline?_stream_fields=host,source,container,stack,service")
+    else {
         return false;
     };
     let body: Vec<String> = lines.into_iter().map(|l| row(host, l)).collect();
@@ -107,14 +111,13 @@ pub struct Filter {
 
 impl Filter {
     fn query(&self) -> String {
-        let mut parts: Vec<String> = [
-            ("host", &self.host),
-            ("source", &self.source),
-            ("name", &self.name),
-        ]
-        .into_iter()
-        .filter_map(|(key, value)| value.as_ref().map(|v| format!("{{{key}={}}}", quote(v))))
-        .collect();
+        let mut parts: Vec<String> = [("host", &self.host), ("source", &self.source)]
+            .into_iter()
+            .filter_map(|(key, value)| value.as_ref().map(|v| format!("{{{key}={}}}", quote(v))))
+            .collect();
+        if let Some(name) = &self.name {
+            parts.push(format!("name:={}", quote(name)));
+        }
         if let Some(code) = &self.country {
             parts.push(format!("country:={}", quote(code)));
         }
