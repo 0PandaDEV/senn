@@ -64,6 +64,10 @@
       flex: 1;
       padding: var(--space-8);
 
+      > * {
+        flex: none;
+      }
+
       .entry-empty {
         padding: var(--space-8);
         font-size: var(--text-sm);
