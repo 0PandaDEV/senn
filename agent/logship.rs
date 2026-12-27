@@ -285,7 +285,7 @@ fn journal_item(entry: &Value) -> Option<Item> {
 async fn journal(mut cursor: Option<String>, tx: mpsc::Sender<Item>) {
     loop {
         let mut command = tokio::process::Command::new("journalctl");
-        command.args(["--follow", "--output=json", "--quiet"]);
+        command.args(["--follow", "--output=json", "--quiet", "--all"]);
         match &cursor {
             Some(c) => command.args(["--no-tail", &format!("--after-cursor={c}")]),
             None => command.arg(format!("--lines={BACKFILL}")),
