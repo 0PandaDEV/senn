@@ -52,6 +52,9 @@ fn status(code: u64) -> Option<u64> {
 }
 
 fn caddy_json(data: &Value) -> Option<Entry> {
+    if data["logger"].as_str() == Some("http.log.error") {
+        return None;
+    }
     let request = data.get("request")?;
     let client = Some(text(request, "client_ip"))
         .filter(|c| !c.is_empty())
@@ -148,6 +151,12 @@ mod tests {
         .unwrap();
         assert_eq!(json["class"], "5xx");
         assert_eq!(json["duration"], "0.002000");
+
+        assert!(parse(
+            "caddy",
+            r#"{"level":"error","logger":"http.log.error","request":{"remote_ip":"10.0.0.2","method":"GET","uri":"/"},"status":502}"#,
+        )
+        .is_none());
 
         assert!(parse("nginx", "2026/12/27 10:00:00 [notice] 1#1: start").is_none());
     }
