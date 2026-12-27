@@ -239,6 +239,10 @@ class Panel {
     window.liveSub(null);
   }
 
+  attached(): boolean {
+    return this.picker.el.isConnected;
+  }
+
   visible(): boolean {
     return this.el.offsetParent !== null;
   }
@@ -373,7 +377,7 @@ class Panel {
   }
 
   private tick() {
-    if (!this.el.isConnected || document.hidden || !this.isLive() || this.refresh === "off") return;
+    if (!this.attached() || document.hidden || !this.isLive() || this.refresh === "off") return;
     if (!this.visible()) {
       this.dirty = true;
       return;
@@ -466,7 +470,7 @@ class Panel {
   }
 
   private append(sample: Sample) {
-    if (!this.isLive() || this.refresh !== "live" || this.span.step > LIVE_STEP || !this.visible() || sample.agent !== this.host) return;
+    if (!this.isLive() || this.refresh !== "live" || this.span.step > LIVE_STEP || !this.attached() || !this.visible() || sample.agent !== this.host) return;
     const t = sample.ts / 1000;
     const length = this.span.to - this.span.from;
     this.span = { from: t - length, to: t, step: this.span.step };
@@ -532,7 +536,7 @@ function scan() {
 
 function run() {
   for (const panel of [...panels]) {
-    if (!panel.el.isConnected) {
+    if (!panel.attached()) {
       panel.destroy();
       panels.delete(panel);
     } else panel.revive();

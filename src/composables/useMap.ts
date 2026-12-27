@@ -182,6 +182,7 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
 
   return async (next: Map<string, number>) => {
     hits = next;
+    if (!view.isConnected) return;
     if (started) return paint();
     started = true;
     try {

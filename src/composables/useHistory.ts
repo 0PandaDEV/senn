@@ -59,8 +59,12 @@ function stamp(time: string): string {
   return formatAbs(Math.floor(Date.parse(time) / 1000));
 }
 
+const stops = new WeakMap<HTMLElement, () => void>();
+
 function mount(root: HTMLElement) {
+  stops.get(root)?.();
   root.dataset.bound = "1";
+  const life = new AbortController();
   const traffic = root.dataset.history === "traffic";
   const find = <T extends HTMLElement>(name: string) => root.querySelector<T>(`[data-history-${name}]`);
   const host = find<HTMLSelectElement>("host")!;
@@ -329,13 +333,21 @@ function mount(root: HTMLElement) {
     refresh = mode;
     if (mode !== "off") void load();
   };
-  root.addEventListener("change", (event) => {
-    if ((event.target as HTMLElement).tagName === "SELECT") void load();
-  });
-  text!.addEventListener("input", () => {
-    clearTimeout(typing);
-    typing = window.setTimeout(() => void load(), 300);
-  });
+  root.addEventListener(
+    "change",
+    (event) => {
+      if ((event.target as HTMLElement).tagName === "SELECT") void load();
+    },
+    { signal: life.signal },
+  );
+  text!.addEventListener(
+    "input",
+    () => {
+      clearTimeout(typing);
+      typing = window.setTimeout(() => void load(), 300);
+    },
+    { signal: life.signal },
+  );
 
   if (traffic) buildTraffic();
   else buildSearch();
@@ -350,11 +362,18 @@ function mount(root: HTMLElement) {
     stale = true;
   });
 
+  const stop = () => {
+    life.abort();
+    clearInterval(timer);
+    clearTimeout(typing);
+    abort?.abort();
+    picker.destroy();
+  };
+  stops.set(root, stop);
+
   const timer = window.setInterval(() => {
-    if (!root.isConnected) {
-      clearInterval(timer);
-      abort?.abort();
-      picker.destroy();
+    if (!picker.el.isConnected) {
+      stop();
       return;
     }
     if (!following() || busy) return;
