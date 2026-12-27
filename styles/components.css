@@ -1087,14 +1087,12 @@ pre.code {
     display: grid;
     gap: var(--space-8);
 
-    &.empty::before {
-      content: "No services yet. Add one to start receiving notifications.";
-      padding: var(--space-16);
-      border: 1px dashed var(--border-hover);
-      border-radius: calc(6px * var(--k));
-      font-size: var(--text-md);
-      color: var(--text-muted);
-      text-align: center;
+    &.empty {
+      padding: var(--space-32);
+
+      &::before {
+        content: "No services yet. Add one to start receiving notifications.";
+      }
     }
   }
 
