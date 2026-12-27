@@ -11,5 +11,16 @@ services:
     volumes:
       - vm_dev:/storage
 
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.57.0
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=30d
+    ports:
+      - "127.0.0.1:9428:9428"
+    volumes:
+      - logs_dev:/storage
+
 volumes:
   vm_dev:
+  logs_dev:

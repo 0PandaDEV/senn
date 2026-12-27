@@ -37,7 +37,7 @@ const STYLES: [&str; 7] = [
     "metrics",
 ];
 
-const SCRIPTS: [&str; 23] = [
+const SCRIPTS: [&str; 24] = [
     "useViewport",
     "useLive",
     "useToast",
@@ -61,6 +61,7 @@ const SCRIPTS: [&str; 23] = [
     "useFade",
     "useSettings",
     "useMetrics",
+    "useHistory",
 ];
 
 pub fn meta(title: &'static str) -> Metadata {

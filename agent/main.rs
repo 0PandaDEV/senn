@@ -11,6 +11,7 @@ mod files;
 mod handlers;
 mod host;
 mod link;
+mod logship;
 mod registry;
 mod resources;
 mod selfupdate;

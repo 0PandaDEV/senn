@@ -87,6 +87,14 @@ pub async fn shell(
                             icon(name: Icon::Server)
                             "Agents"
                         </a>
+                        <a (nav(cx, "/logs")) class=(if section == "logs" { "active" } else { "" })>
+                            icon(name: Icon::Terminal)
+                            "Log search"
+                        </a>
+                        <a (nav(cx, "/traffic")) class=(if section == "traffic" { "active" } else { "" })>
+                            icon(name: Icon::Network)
+                            "Traffic"
+                        </a>
                     </nav>
                     <div class="label">"Hosts"</div>
                     <nav class="nav hosts">

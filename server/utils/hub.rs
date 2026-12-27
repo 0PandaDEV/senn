@@ -15,7 +15,7 @@ use topcoat::router::content::websocket::{Message, WebSocket};
 use crate::proto::{AgentConfig, FromAgent, HostState, Op, ResourceKind, ToAgent};
 
 use super::{
-    metrics,
+    logs, metrics,
     state::{self, AgentInfo},
 };
 
@@ -97,8 +97,9 @@ pub fn online(id: &str) -> bool {
     conn(id).is_some()
 }
 
-pub fn push_config(id: &str, config: AgentConfig) {
+pub fn push_config(id: &str, mut config: AgentConfig) {
     if let Some(c) = conn(id) {
+        config.collect_logs = logs::enabled();
         let _ = c.tx.send(ToAgent::Config { config });
         invalidate(&c, id);
     }
@@ -514,9 +515,9 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                     .expect("hub lock")
                     .insert(agent_id.clone(), connection.clone());
                 drop(old);
-                let _ = connection.tx.send(ToAgent::Welcome {
-                    config: record.config,
-                });
+                let mut config = record.config;
+                config.collect_logs = logs::enabled();
+                let _ = connection.tx.send(ToAgent::Welcome { config });
                 hello = true;
                 tracing::info!("agent {} ({}) connected", record.name, agent_id);
                 emit(&agent_id, "online", Value::Null);
@@ -576,6 +577,19 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                 }
                 invalidate(&connection, &agent_id);
                 emit(&agent_id, "docker", Value::Null);
+            }
+            FromAgent::Logs { seq, lines } => {
+                let agent = agent_id.clone();
+                let tx = connection.tx.clone();
+                tokio::spawn(async move {
+                    let http = lines.iter().any(|l| !l.proxy.is_empty());
+                    let ok = logs::ingest(&agent, lines).await;
+                    let _ = tx.send(ToAgent::LogsAck { seq, ok });
+                    if ok {
+                        tokio::time::sleep(logs::SEARCHABLE_AFTER).await;
+                        emit(&agent, "logs", serde_json::json!({ "http": http }));
+                    }
+                });
             }
             FromAgent::Event { kind, data } => {
                 if kind == "stats" {

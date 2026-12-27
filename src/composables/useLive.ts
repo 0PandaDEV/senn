@@ -223,7 +223,7 @@ function connect(attempt = 0) {
     if (message.t === "hub") {
       if (message.kind === "stats") {
         if (document.querySelector(".usage, .host-card")) scheduleStats();
-      } else if (message.kind !== "docker" && message.kind !== "updates") schedule();
+      } else if (message.kind !== "docker" && message.kind !== "updates" && message.kind !== "logs") schedule();
     }
     for (const handler of handlers) handler(message);
   });

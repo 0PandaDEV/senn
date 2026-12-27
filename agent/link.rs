@@ -9,7 +9,7 @@ use tokio_tungstenite::{
 
 use crate::{
     config::Local,
-    docker, handlers,
+    docker, handlers, logship,
     proto::{FromAgent, ToAgent},
 };
 use handlers::Ctx;
@@ -89,6 +89,8 @@ async fn session(local: &Local, ctx: Arc<Ctx>) -> Result<(), String> {
     let events = tokio::spawn(forward_events(ctx.clone(), out.clone()));
     let scheduler = tokio::spawn(schedule(ctx.clone(), out.clone()));
     let sampler = tokio::spawn(sample(ctx.clone(), out.clone()));
+    let (ack, acks) = mpsc::unbounded_channel();
+    let shipper = tokio::spawn(logship::run(ctx.clone(), out.clone(), acks));
     let mut running: std::collections::HashMap<u64, (tokio::task::JoinHandle<()>, bool)> =
         std::collections::HashMap::new();
 
@@ -125,6 +127,9 @@ async fn session(local: &Local, ctx: Arc<Ctx>) -> Result<(), String> {
         match msg {
             ToAgent::Welcome { config } | ToAgent::Config { config } => {
                 ctx.set_config(config);
+            }
+            ToAgent::LogsAck { seq, ok } => {
+                let _ = ack.send((seq, ok));
             }
             ToAgent::Cancel { id } => {
                 if let Some((h, _)) = running.remove(&id) {
@@ -173,6 +178,7 @@ async fn session(local: &Local, ctx: Arc<Ctx>) -> Result<(), String> {
     events.abort();
     scheduler.abort();
     sampler.abort();
+    shipper.abort();
     writer.abort();
     result
 }

@@ -20,6 +20,8 @@ pub struct AgentConfig {
     pub update_cron: String,
     #[serde(default)]
     pub self_update_cron: String,
+    #[serde(default)]
+    pub collect_logs: bool,
 }
 
 pub const DEFAULT_UPDATE_CRON: &str = "0 */6 * * *";
@@ -40,6 +42,7 @@ impl Default for AgentConfig {
             self_update: true,
             update_cron: DEFAULT_UPDATE_CRON.into(),
             self_update_cron: DEFAULT_SELF_UPDATE_CRON.into(),
+            collect_logs: false,
         }
     }
 }
@@ -63,6 +66,7 @@ pub enum ToAgent {
     Config { config: AgentConfig },
     Req { id: u64, op: Op },
     Cancel { id: u64 },
+    LogsAck { seq: u64, ok: bool },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -96,6 +100,24 @@ pub enum FromAgent {
         kind: String,
         data: Value,
     },
+    Logs {
+        seq: u64,
+        lines: Vec<LogLine>,
+    },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogLine {
+    pub t: String,
+    pub source: String,
+    pub name: String,
+    #[serde(default)]
+    pub stack: String,
+    #[serde(default)]
+    pub service: String,
+    #[serde(default)]
+    pub proxy: String,
+    pub msg: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

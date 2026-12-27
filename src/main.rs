@@ -25,6 +25,7 @@ async fn main() {
     server::utils::notify::start().await;
     server::utils::metrics::start();
     server::utils::release::start();
+    server::utils::geo::start();
 
     let router = app::router().trusted_proxies(
         topcoat::router::TrustedProxies::new()

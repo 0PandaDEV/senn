@@ -7,6 +7,7 @@ pub struct Config {
     pub secure_cookies: bool,
     pub trusted_proxy_hops: usize,
     pub metrics_url: Option<String>,
+    pub logs_url: Option<String>,
 }
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -30,6 +31,7 @@ pub fn init() {
             Ok(v) => Some(v.trim().trim_end_matches('/').to_string()).filter(|v| !v.is_empty()),
             Err(_) => Some("http://victoriametrics:8428".to_string()),
         },
+        logs_url: var("LOGS_URL").map(|v| v.trim_end_matches('/').to_string()),
         trusted_proxy_hops: match var("TRUST_PROXY").as_deref() {
             Some("true") => 1,
             Some(other) => other.parse().unwrap_or(0),

@@ -7,10 +7,12 @@ services:
       SENN_BASE_URL: "" # public https URL of the panel, agents connect back to it, e.g. https://senn.example.com
       SENN_TRUST_PROXY: 1 # reverse proxies in front of senn, 0 when exposed directly
       SENN_METRICS_URL: http://victoriametrics:8428 # empty disables metrics
+      SENN_LOGS_URL: http://victorialogs:9428 # empty disables log storage and traffic stats
     volumes:
       - senn_data:/app/data
     depends_on:
       - victoriametrics
+      - victorialogs
     restart: unless-stopped
 
   victoriametrics:
@@ -24,6 +26,18 @@ services:
       - vm_data:/storage
     restart: unless-stopped
 
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.57.0
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${SENN_LOGS_RETENTION:-30d}
+      - -retention.maxDiskSpaceUsageBytes=${SENN_LOGS_MAX_SIZE:-5GiB}
+      - -memory.allowedBytes=256MB
+    volumes:
+      - logs_data:/storage
+    restart: unless-stopped
+
 volumes:
   senn_data:
   vm_data:
+  logs_data:

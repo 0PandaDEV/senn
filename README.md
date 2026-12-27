@@ -28,10 +28,12 @@ services:
       SENN_BASE_URL: "" # public https URL of the panel, agents connect back to it, e.g. https://senn.example.com
       SENN_TRUST_PROXY: 1 # reverse proxies in front of senn, 0 when exposed directly
       SENN_METRICS_URL: http://victoriametrics:8428 # empty disables metrics
+      SENN_LOGS_URL: http://victorialogs:9428 # empty disables log storage and traffic stats
     volumes:
       - senn_data:/app/data
     depends_on:
       - victoriametrics
+      - victorialogs
     restart: unless-stopped
 
   victoriametrics:
@@ -45,9 +47,21 @@ services:
       - vm_data:/storage
     restart: unless-stopped
 
+  victorialogs:
+    image: victoriametrics/victoria-logs:v1.57.0
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${SENN_LOGS_RETENTION:-30d}
+      - -retention.maxDiskSpaceUsageBytes=${SENN_LOGS_MAX_SIZE:-5GiB}
+      - -memory.allowedBytes=256MB
+    volumes:
+      - logs_data:/storage
+    restart: unless-stopped
+
 volumes:
   senn_data:
   vm_data:
+  logs_data:
 
 ```
 
@@ -58,6 +72,18 @@ docker compose up -d
 Open it, create the one account on first start, then add agents.
 
 If storage is down the panel buffers samples in memory for 5 minutes, then drops them with a warning.
+
+## Logs and traffic
+
+With `SENN_LOGS_URL` set, every agent sends its container logs and the host journal to VictoriaLogs. Search them under Log search. Logs are kept for 30 days or until they reach 5 GiB, change that with `SENN_LOGS_RETENTION` and `SENN_LOGS_MAX_SIZE`. Logs can contain secrets, anyone signed in to the panel can read them.
+
+Traffic shows requests, errors, response times and top paths, domains and clients, read from the access logs of containers whose image name contains `caddy`, `nginx` or `traefik`, and of host services with those names that log to the journal. Access logs written to files are not read.
+
+- nginx: the official image logs to stdout already. The default format has no response time.
+- Caddy: add `log` to each site.
+- Traefik: add `--accesslog=true`.
+
+Countries come from the free DB-IP country database, which the panel downloads monthly. Set `SENN_GEOIP=false` to turn that off.
 
 ## Stacks
 

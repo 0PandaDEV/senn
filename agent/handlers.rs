@@ -88,7 +88,7 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-async fn stacks(ctx: &Ctx) -> (Vec<StackInfo>, HashMap<String, String>) {
+pub async fn stacks(ctx: &Ctx) -> (Vec<StackInfo>, HashMap<String, String>) {
     let root = files::root(&ctx.stacks_dir).ok();
     let stacks = match &root {
         Some(r) => compose::discover(&ctx.docker_bin, r).await,
@@ -329,7 +329,7 @@ const REATTACH: Duration = Duration::from_secs(2);
 
 type LogSource = BoxStream<'static, (String, String, Option<Result<String, String>>)>;
 
-fn stable_name(name: &str) -> &str {
+pub fn stable_name(name: &str) -> &str {
     match name.split_once('_') {
         Some((id, rest)) if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) => rest,
         _ => name,

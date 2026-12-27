@@ -152,6 +152,7 @@ fn agent_from_row(r: &SqliteRow) -> AgentRecord {
             self_update: r.get::<i64, _>("self_update") != 0,
             update_cron: r.get("update_cron"),
             self_update_cron: r.get("self_update_cron"),
+            collect_logs: false,
         },
         last_seen: r.get("last_seen"),
         info: info.and_then(|i| serde_json::from_str(&i).ok()),

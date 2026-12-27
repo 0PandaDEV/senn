@@ -1,0 +1,298 @@
+use std::{sync::LazyLock, time::Duration};
+
+use serde_json::{Map, Value, json};
+
+use crate::proto::LogLine;
+
+use super::{access, config::config, geo};
+
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .expect("http client")
+});
+
+pub const SEARCHABLE_AFTER: Duration = Duration::from_secs(1);
+
+const TOP: [(&str, &str, usize); 7] = [
+    ("path", "Paths", 10),
+    ("vhost", "Domains", 10),
+    ("client", "Visitors", 10),
+    ("country", "Countries", 300),
+    ("status", "Status codes", 10),
+    ("method", "Methods", 10),
+    ("name", "Proxies", 10),
+];
+
+pub fn enabled() -> bool {
+    config().logs_url.is_some()
+}
+
+fn url(path: &str) -> Result<String, String> {
+    let base = config()
+        .logs_url
+        .as_deref()
+        .ok_or("Log storage is not configured")?;
+    Ok(format!("{base}{path}"))
+}
+
+fn row(host: &str, line: LogLine) -> String {
+    let mut out = Map::new();
+    if !line.proxy.is_empty()
+        && let Some(fields) = access::parse(&line.proxy, &line.msg)
+    {
+        out = fields;
+        if let Some(country) = out
+            .get("client")
+            .and_then(Value::as_str)
+            .and_then(geo::country)
+        {
+            out.insert("country".into(), json!(country));
+        }
+        out.insert("proxy".into(), json!(line.proxy));
+    }
+    for (key, value) in [
+        ("_time", line.t),
+        ("_msg", line.msg),
+        ("host", host.to_string()),
+        ("source", line.source),
+        ("name", line.name),
+        ("stack", line.stack),
+        ("service", line.service),
+    ] {
+        out.insert(key.into(), json!(value));
+    }
+    Value::Object(out).to_string()
+}
+
+pub async fn ingest(host: &str, lines: Vec<LogLine>) -> bool {
+    let Ok(endpoint) = url("/insert/jsonline?_stream_fields=host,source,name,stack,service") else {
+        return false;
+    };
+    let body: Vec<String> = lines.into_iter().map(|l| row(host, l)).collect();
+    let sent = CLIENT.post(endpoint).body(body.join("\n")).send().await;
+    match sent.and_then(|r| r.error_for_status()) {
+        Ok(_) => true,
+        Err(e) => {
+            tracing::warn!("log storage did not accept logs: {e}");
+            false
+        }
+    }
+}
+
+pub fn quote(text: &str) -> String {
+    Value::from(text).to_string()
+}
+
+fn pattern(term: &str) -> String {
+    let mut out = String::from("(?i)");
+    for c in term.chars() {
+        if "\\.+*?()|[]{}^$".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[derive(Default)]
+pub struct Filter {
+    pub host: Option<String>,
+    pub source: Option<String>,
+    pub name: Option<String>,
+    pub country: Option<String>,
+    pub text: String,
+}
+
+impl Filter {
+    fn query(&self) -> String {
+        let mut parts: Vec<String> = [
+            ("host", &self.host),
+            ("source", &self.source),
+            ("name", &self.name),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| value.as_ref().map(|v| format!("{{{key}={}}}", quote(v))))
+        .collect();
+        if let Some(code) = &self.country {
+            parts.push(format!("country:={}", quote(code)));
+        }
+        parts.extend(
+            self.text
+                .split_whitespace()
+                .map(|t| format!("~{}", quote(&pattern(t)))),
+        );
+        if parts.is_empty() {
+            "*".into()
+        } else {
+            parts.join(" ")
+        }
+    }
+}
+
+async fn post(path: &str, form: &[(&str, String)]) -> Result<String, String> {
+    let response = CLIENT
+        .post(url(path)?)
+        .form(form)
+        .send()
+        .await
+        .map_err(|_| "Log storage is unreachable".to_string())?;
+    let ok = response.status().is_success();
+    let body = response.text().await.map_err(|e| e.to_string())?;
+    if ok {
+        Ok(body)
+    } else {
+        tracing::warn!("log query failed: {body}");
+        Err("Log query failed".into())
+    }
+}
+
+async fn rows(
+    query: String,
+    from: f64,
+    to: f64,
+    limit: Option<usize>,
+) -> Result<Vec<Value>, String> {
+    let mut form = vec![
+        ("query", query),
+        ("start", format!("{from:.9}")),
+        ("end", format!("{to:.9}")),
+    ];
+    if let Some(n) = limit {
+        form.push(("limit", n.to_string()));
+    }
+    let body = post("/select/logsql/query", &form).await?;
+    Ok(body
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect())
+}
+
+pub async fn search(
+    filter: &Filter,
+    from: f64,
+    to: f64,
+    limit: usize,
+) -> Result<Vec<Value>, String> {
+    let mut found = rows(filter.query(), from, to, Some(limit)).await?;
+    found.sort_by_cached_key(|r| {
+        r["_time"]
+            .as_str()
+            .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+    });
+    Ok(found)
+}
+
+pub async fn names(
+    filter: &Filter,
+    traffic: bool,
+    from: f64,
+    to: f64,
+) -> Result<Vec<String>, String> {
+    let form = [
+        (
+            "query",
+            if traffic {
+                format!("{} kind:=http", filter.query())
+            } else {
+                filter.query()
+            },
+        ),
+        ("field", "name".to_string()),
+        ("start", format!("{from:.9}")),
+        ("end", format!("{to:.9}")),
+    ];
+    let body = post("/select/logsql/field_values", &form).await?;
+    let data: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let mut names: Vec<String> = data["values"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["value"].as_str().map(String::from))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+async fn range(query: String, from: f64, to: f64, step: u64) -> Result<Value, String> {
+    let form = [
+        ("query", query),
+        ("start", format!("{from:.3}")),
+        ("end", format!("{to:.3}")),
+        ("step", format!("{step}s")),
+    ];
+    let body = post("/select/logsql/stats_query_range", &form).await?;
+    let data: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    Ok(data["data"]["result"].clone())
+}
+
+pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<Value, String> {
+    let base = format!("{} kind:=http", filter.query());
+    let classes = range(
+        format!("{base} | stats by (class) count() hits"),
+        from,
+        to,
+        step,
+    );
+    let timing = range(
+        format!(
+            "{base} duration:* | stats quantile(0.5, duration) p50, quantile(0.95, duration) p95"
+        ),
+        from,
+        to,
+        step,
+    );
+    let volume = range(format!("{base} | stats sum(bytes) bytes"), from, to, step);
+    let totals = rows(
+        format!(
+            "{base} | stats count() requests, count() if (class:=\"4xx\") client_errors, count() if (class:=\"5xx\") server_errors, sum(bytes) bytes, quantile(0.95, duration) if (duration:*) p95, count_uniq(client) clients"
+        ),
+        from,
+        to,
+        None,
+    );
+    let tops = futures::future::try_join_all(TOP.map(|(field, title, limit)| {
+        let query = format!(
+            "{base} {field}:* | stats by ({field}) count() hits | sort by (hits desc) limit {limit}"
+        );
+        async move {
+            let found = rows(query, from, to, None).await?;
+            let items: Vec<Value> = found
+                .iter()
+                .map(|r| json!({ "value": r[field], "hits": r["hits"] }))
+                .collect();
+            Ok::<_, String>(json!({ "key": field, "title": title, "items": items }))
+        }
+    }));
+    let (classes, timing, volume, totals, tops) =
+        futures::try_join!(classes, timing, volume, totals, tops)?;
+    Ok(json!({
+        "from": from,
+        "to": to,
+        "step": step,
+        "classes": classes,
+        "timing": timing,
+        "volume": volume,
+        "totals": totals.first(),
+        "tops": tops,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Filter;
+
+    #[test]
+    fn search_text_cannot_break_out_of_the_query() {
+        let filter = Filter {
+            host: Some("a\"} or *".into()),
+            text: "foo.bar \"|".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            filter.query(),
+            r#"{host="a\"} or *"} ~"(?i)foo\\.bar" ~"(?i)\"\\|""#
+        );
+    }
+}

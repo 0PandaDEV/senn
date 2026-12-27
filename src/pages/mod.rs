@@ -1,6 +1,7 @@
 pub mod agents;
 pub mod containers;
 pub mod files;
+pub mod history;
 pub mod host;
 pub mod index;
 pub mod login;
