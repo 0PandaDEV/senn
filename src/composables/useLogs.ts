@@ -1,6 +1,9 @@
+import { follow as tail } from "./useFollow.js";
 import { escapeHtml, stripAnsi } from "./useStream.js";
+import { formatAbs } from "./useTimeRange.js";
 
 const MAX_LINES = 5000;
+const MORE = 500;
 const PALETTE = ["#6cc4a1", "#e0a458", "#7aa7e0", "#d98fb4", "#b5c46c", "#c58ae0", "#6ccbd9", "#e07a6c"];
 
 function hue(label: string): string {
@@ -100,6 +103,30 @@ function highlight(text: string): string {
   return html + escapeHtml(text.slice(last));
 }
 
+const ZONED = /\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)(?!\d)|\b\d\d\/[A-Z][a-z]{2}\/\d{4}:\d\d:\d\d:\d\d [+-]\d{4}\b/g;
+
+function localTime(value: string): string {
+  const iso = value
+    .replace(/^(\d\d)\/(\w{3})\/(\d{4}):(\S+) (\S+)$/, "$1 $2 $3 $4 $5")
+    .replace(/^(\d{4}-\d\d-\d\d) /, "$1T")
+    .replace(/,/, ".")
+    .replace(/(\.\d{3})\d+/, "$1");
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? value : formatAbs(Math.floor(at / 1000));
+}
+
+export function logRow(stamp: string, label: string, text: string): HTMLElement {
+  const row = document.createElement("div");
+  text = text.replace(ZONED, localTime);
+  const parsed = structured(text);
+  row.className = `log ${parsed ? parsed.cls : level(text)}`;
+  row.innerHTML =
+    `<span class="time">${stamp ? `<span class="date">${escapeHtml(stamp.slice(0, 11))}</span>${escapeHtml(stamp.slice(11))}` : ""}</span>` +
+    (label ? `<span class="source" style="--src:${hue(label)}">${escapeHtml(label)}</span>` : "") +
+    `<span class="message${parsed ? " json" : ""}">${parsed ? parsed.html : highlight(text)}</span>`;
+  return row;
+}
+
 type Viewer = { stop(): void; el: HTMLElement };
 const viewers = new Set<Viewer>();
 
@@ -111,6 +138,7 @@ function mount(el: HTMLElement) {
   el.innerHTML = `
     <div class="logs-bar">
       <input type="search" class="logs-filter" placeholder="Filter" aria-label="Filter">
+      <button type="button" class="button logs-older">Load older</button>
       <label class="check inline"><input type="checkbox" class="logs-follow" checked><span>Follow</span></label>
       <label class="check inline"><input type="checkbox" class="logs-time" checked><span>Time</span></label>
       <span class="logs-status muted"></span>
@@ -121,18 +149,15 @@ function mount(el: HTMLElement) {
   const follow = el.querySelector<HTMLInputElement>(".logs-follow")!;
   const time = el.querySelector<HTMLInputElement>(".logs-time")!;
   const status = el.querySelector<HTMLElement>(".logs-status")!;
+  const older = el.querySelector<HTMLButtonElement>(".logs-older")!;
   let widest = 0;
   body.classList.toggle("hide-time", !time.checked);
 
   let source: EventSource;
   let retry = 0;
   let stale = false;
-  const onLine = (event: Event) => {
-    if (stale) {
-      stale = false;
-      body.replaceChildren();
-    }
-    let text = stripAnsi((event as MessageEvent<string>).data);
+  const build = (data: string) => {
+    let text = stripAnsi(data);
     let label = "";
     if (multi && !/^\d{4}-\d\d-\d\dT/.test(text)) {
       const tab = text.indexOf("\t");
@@ -141,33 +166,72 @@ function mount(el: HTMLElement) {
         text = text.slice(tab + 1);
       }
     }
+    let at = "";
     let stamp = "";
     const space = text.indexOf(" ");
     if (space > 20 && /^\d{4}-\d\d-\d\dT/.test(text)) {
-      stamp = `${text.slice(0, 10)} ${text.slice(11, 19)}`;
+      at = text.slice(0, space);
+      stamp = localTime(at);
       text = text.slice(space + 1);
     }
     if (label && label.length > widest && widest < 20) {
       widest = Math.min(20, label.length);
       body.style.setProperty("--src-w", `${widest}ch`);
     }
-    const row = document.createElement("div");
-    const parsed = structured(text);
-    row.className = `log ${parsed ? parsed.cls : level(text)}`;
-    row.innerHTML =
-      `<span class="time">${stamp ? `<span class="date">${escapeHtml(stamp.slice(0, 11))}</span>${escapeHtml(stamp.slice(11))}` : ""}</span>` +
-      (label ? `<span class="source" style="--src:${hue(label)}">${escapeHtml(label)}</span>` : "") +
-      `<span class="message${parsed ? " json" : ""}">${parsed ? parsed.html : highlight(text)}</span>`;
+    const row = logRow(stamp, label, text);
+    row.dataset.at = at;
+    row.dataset.from = label;
     const needle = filter.value.trim().toLowerCase();
     if (needle && !row.textContent!.toLowerCase().includes(needle)) row.hidden = true;
-    body.appendChild(row);
+    return row;
+  };
+  const onLine = (event: Event) => {
+    if (status.textContent !== "live") status.textContent = "live";
+    if (stale) {
+      stale = false;
+      body.replaceChildren();
+    }
+    body.appendChild(build((event as MessageEvent<string>).data));
     while (body.childElementCount > MAX_LINES) body.firstElementChild?.remove();
-    if (follow.checked) body.scrollTop = body.scrollHeight;
+  };
+
+  const address = new URL(url, location.origin);
+  let asked = Number(address.searchParams.get("tail") ?? 200);
+  let history: EventSource | null = null;
+  const loadOlder = () => {
+    asked = Math.min(MAX_LINES, asked + MORE);
+    address.searchParams.set("tail", String(asked));
+    address.searchParams.set("follow", "0");
+    const found: HTMLElement[] = [];
+    const pull = new EventSource(address);
+    history = pull;
+    older.disabled = true;
+    end.set(false);
+    const done = () => {
+      pull.close();
+      history = null;
+      older.disabled = false;
+    };
+    pull.addEventListener("line", (event) => found.push(build((event as MessageEvent<string>).data)));
+    pull.addEventListener("error", done);
+    pull.addEventListener("end", () => {
+      done();
+      found.sort((a, b) => a.dataset.at!.localeCompare(b.dataset.at!));
+      const newest = new Map(found.map((row) => [row.dataset.from, row.dataset.at!]));
+      const later = ([...body.children] as HTMLElement[]).filter((row) => row.dataset.at! > (newest.get(row.dataset.from) ?? ""));
+      const merged = [...found, ...later].slice(-MAX_LINES);
+      const gained = merged.length - body.childElementCount;
+      older.hidden = gained <= 0 || asked >= MAX_LINES;
+      if (gained <= 0) return;
+      const below = body.scrollHeight - body.scrollTop;
+      body.replaceChildren(...merged);
+      body.scrollTop = body.scrollHeight - below;
+    });
   };
   const connect = () => {
     source = new EventSource(url);
     source.addEventListener("open", () => {
-      status.textContent = "live";
+      status.textContent = body.childElementCount ? "live" : "live, no output yet";
       stale = true;
     });
     source.addEventListener("line", onLine);
@@ -191,17 +255,19 @@ function mount(el: HTMLElement) {
     for (const row of body.children) {
       (row as HTMLElement).hidden = !!needle && !row.textContent!.toLowerCase().includes(needle);
     }
+    end.snap();
   });
   time.addEventListener("change", () => body.classList.toggle("hide-time", !time.checked));
-  body.addEventListener("scroll", () => {
-    if (body.scrollTop + body.clientHeight < body.scrollHeight - 40) follow.checked = false;
-  });
+  older.addEventListener("click", loadOlder);
+  const end = tail(body, (value) => (follow.checked = value));
+  follow.addEventListener("change", () => end.set(follow.checked));
 
   viewers.add({
     el,
     stop() {
       clearTimeout(retry);
       source.close();
+      history?.close();
     },
   });
 }
@@ -222,4 +288,3 @@ new MutationObserver(scan).observe(document.body, { childList: true, subtree: tr
 document.addEventListener("senn:tab", scan);
 scan();
 
-export {};

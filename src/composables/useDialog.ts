@@ -82,7 +82,7 @@ window.askText = ({ title, value = "", placeholder = "", confirm = "Save" }) => 
 
 document.addEventListener("click", (event) => {
   const target = event.target as HTMLElement;
-  const opener = target.closest<HTMLElement>("[data-open]");
+  const opener = target.closest<HTMLElement>('[data-open]:not([data-open=""])');
   if (opener) {
     const dialog = document.querySelector<HTMLDialogElement>(opener.dataset.open ?? "");
     dialog?.showModal();

@@ -25,6 +25,11 @@
       max-width: 260px;
     }
 
+    .check {
+      height: var(--control-h);
+      align-items: center;
+    }
+
     .logs-status {
       flex: 1;
       text-align: right;

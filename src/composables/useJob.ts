@@ -1,3 +1,4 @@
+import { follow } from "./useFollow.js";
 import { icon } from "./useIcons.js";
 import { apiError, stripAnsi } from "./useStream.js";
 
@@ -54,7 +55,7 @@ function select(id: number) {
   for (const p of panes()?.querySelectorAll<HTMLElement>(".jobs-body") ?? []) p.hidden = Number(p.dataset.jobId) !== id;
   remember("senn_job_tab", String(id));
   const body = pane(id);
-  if (body) body.scrollTop = body.scrollHeight;
+  if (body) follow(body).set(true);
   tab(id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -87,6 +88,9 @@ function setOpen(open: boolean) {
   const panel = root();
   if (!panel) return;
   panel.toggleAttribute("data-open", open && !panel.hidden);
+  const id = activeId();
+  const body = id === null ? null : pane(id);
+  if (open && body) follow(body).set(true);
   badge();
 }
 
@@ -134,6 +138,7 @@ function ensure(id: number, title: string, key: string, state: State) {
     pre.dataset.jobId = String(id);
     pre.hidden = true;
     body.append(pre);
+    follow(pre);
     const extra = tabs().filter((e) => e.dataset.state !== "running" && e !== t);
     while (tabs().length > MAX_TABS && extra.length) removeTab(Number(extra.pop()!.dataset.jobId));
   }
@@ -150,11 +155,10 @@ function flush() {
   for (const [id, text] of queued) {
     const body = pane(id);
     if (!body) continue;
-    const stick = body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
+    follow(body);
     const last = body.lastChild;
     if (last instanceof Text) last.appendData(text);
     else body.appendChild(document.createTextNode(text));
-    if (stick) body.scrollTop = body.scrollHeight;
   }
   queued.clear();
 }
@@ -183,11 +187,8 @@ async function resync() {
       const body = pane(job.id)!;
       let text = job.lines.map((l) => stripAnsi(l) + "\n").join("");
       if (job.error) text += `error: ${job.error}\n`;
-      if (body.textContent!.length < text.length) {
-        const stick = body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
-        body.textContent = text;
-        if (stick) body.scrollTop = body.scrollHeight;
-      }
+      follow(body);
+      if (body.textContent!.length < text.length) body.textContent = text;
     }
     if (activeId() === null && jobs.length) select(jobs[jobs.length - 1]!.id);
     apply();
@@ -333,7 +334,7 @@ new MutationObserver((mutations) => {
 const first = activeId();
 if (first !== null) {
   const body = pane(first);
-  if (body) body.scrollTop = body.scrollHeight;
+  if (body) follow(body).set(true);
 }
 apply();
 
