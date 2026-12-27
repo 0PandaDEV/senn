@@ -1398,13 +1398,13 @@ select[data-select]:not([data-enhanced]) {
     margin: 0;
     z-index: 90;
     color: var(--text);
-    overflow-x: hidden;
-    display: grid;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
     gap: var(--space-4);
     min-width: 100%;
     max-width: min(360px, calc(100vw - 2 * var(--space-16)));
-    max-height: 320px;
-    overflow-y: auto;
+    max-height: 20rem;
     padding: var(--space-4);
     background: var(--element);
     border: 1px solid var(--border-hover);
@@ -1414,6 +1414,31 @@ select[data-select]:not([data-enhanced]) {
     font-weight: 400;
     letter-spacing: normal;
     animation: in 0.12s ease-out;
+  }
+
+  .select-search {
+    flex: none;
+
+    @media (pointer: coarse) {
+      font-size: 1rem;
+    }
+  }
+
+  .select-list {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+
+    > [hidden] {
+      display: none;
+    }
+  }
+
+  .select-none {
+    padding: var(--space-8);
   }
 
   .select-group {

@@ -57,7 +57,7 @@ function enhance(select: HTMLSelectElement) {
   let menu: HTMLElement | null = null;
   let active = -1;
 
-  const items = () => (menu ? [...menu.querySelectorAll<HTMLElement>(".select-option")] : []);
+  const items = () => (menu ? [...menu.querySelectorAll<HTMLElement>(".select-option:not([hidden])")] : []);
 
   const highlight = (i: number) => {
     const list = items();
@@ -69,7 +69,7 @@ function enhance(select: HTMLSelectElement) {
 
   const close = () => {
     window.removeEventListener("scroll", onScroll, true);
-    window.removeEventListener("resize", close);
+    window.removeEventListener("resize", onResize);
     menu?.remove();
     menu = null;
     wrap.classList.remove("open");
@@ -109,8 +109,63 @@ function enhance(select: HTMLSelectElement) {
 
   const onScroll = (event: Event) => {
     const target = event.target;
-    if (target === document || (target instanceof Node && target.contains(wrap))) close();
+    if (!(target === document || (target instanceof Node && target.contains(wrap)))) return;
+    if (menu?.contains(document.activeElement)) place();
+    else close();
   };
+
+  let viewport = 0;
+  const onResize = () => {
+    if (window.innerWidth === viewport) place();
+    else close();
+  };
+
+  const filter = (query: string) => {
+    if (!menu) return;
+    const wanted = query.trim().toLowerCase();
+    let group: HTMLElement | null = null;
+    for (const el of menu.querySelector<HTMLElement>(".select-list")!.children as HTMLCollectionOf<HTMLElement>) {
+      if (el.classList.contains("select-group")) {
+        group = el;
+        el.hidden = true;
+        continue;
+      }
+      el.hidden = !el.textContent!.toLowerCase().includes(wanted);
+      if (!el.hidden && group) group.hidden = false;
+    }
+    menu.querySelector<HTMLElement>(".select-none")!.hidden = items().length > 0;
+    active = -1;
+    highlight(0);
+    place();
+  };
+
+  const onKey = (event: KeyboardEvent) => {
+    const typing = event.target instanceof HTMLInputElement;
+    if (!menu) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        open();
+      }
+      return;
+    }
+    if (typing && [" ", "Home", "End"].includes(event.key)) return;
+    if (event.key === "ArrowDown") highlight(active + 1);
+    else if (event.key === "ArrowUp") highlight(active - 1);
+    else if (event.key === "Home") highlight(0);
+    else if (event.key === "End") highlight(-1);
+    else if (event.key === "Enter" || event.key === " ") {
+      const el = items()[active];
+      if (el) choose(el.dataset.value!);
+    } else if (event.key === "Escape" || event.key === "Tab") {
+      event.stopPropagation();
+      close();
+      button.focus();
+      if (event.key === "Tab") return;
+    } else return;
+    event.preventDefault();
+  };
+
+  const onBlur = () => setTimeout(() => menu && !wrap.contains(document.activeElement) && close(), 0);
 
   const open = () => {
     closeOpen?.();
@@ -127,18 +182,27 @@ function enhance(select: HTMLSelectElement) {
     menu.className = "select-menu";
     menu.setAttribute("role", "listbox");
     if (!IOS) menu.setAttribute("popover", "manual");
-    menu.innerHTML = html;
+    menu.innerHTML = `<input type="search" class="select-search" size="1" placeholder="Search" aria-label="Search options" autocomplete="off" spellcheck="false"><div class="select-list">${html}</div><p class="select-none muted" hidden>No matches</p>`;
     wrap.appendChild(menu);
     if (!IOS) menu.showPopover();
     place();
+    menu.style.width = `${menu.offsetWidth}px`;
+    viewport = window.innerWidth;
+    const search = menu.querySelector<HTMLInputElement>(".select-search")!;
+    search.addEventListener("input", () => filter(search.value));
+    search.addEventListener("keydown", onKey);
+    search.addEventListener("blur", onBlur);
+    search.focus({ preventScroll: true });
     wrap.classList.add("open");
     button.setAttribute("aria-expanded", "true");
     closeOpen = close;
     window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", close);
+    window.addEventListener("resize", onResize);
     const list = items();
     highlight(Math.max(0, list.findIndex((el) => el.getAttribute("aria-selected") === "true")));
-    menu.addEventListener("mousedown", (event) => event.preventDefault());
+    menu.addEventListener("mousedown", (event) => {
+      if (event.target !== search) event.preventDefault();
+    });
     menu.addEventListener("click", (event) => {
       const el = (event.target as HTMLElement).closest<HTMLElement>(".select-option");
       if (el) choose(el.dataset.value!);
@@ -150,28 +214,8 @@ function enhance(select: HTMLSelectElement) {
   };
 
   button.addEventListener("click", () => (menu ? close() : open()));
-  button.addEventListener("blur", () => setTimeout(() => menu && !wrap.contains(document.activeElement) && close(), 0));
-  button.addEventListener("keydown", (event) => {
-    if (!menu) {
-      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
-        event.preventDefault();
-        open();
-      }
-      return;
-    }
-    if (event.key === "ArrowDown") highlight(active + 1);
-    else if (event.key === "ArrowUp") highlight(active - 1);
-    else if (event.key === "Home") highlight(0);
-    else if (event.key === "End") highlight(-1);
-    else if (event.key === "Enter" || event.key === " ") {
-      const el = items()[active];
-      if (el) choose(el.dataset.value!);
-    } else if (event.key === "Escape" || event.key === "Tab") {
-      close();
-      if (event.key === "Tab") return;
-    } else return;
-    event.preventDefault();
-  });
+  button.addEventListener("blur", onBlur);
+  button.addEventListener("keydown", onKey);
 }
 
 document.addEventListener("mousedown", (event) => {
