@@ -21,9 +21,9 @@ use crate::{
     layouts::shell::shell,
 };
 
-fn stack_tone(running: usize, total: usize) -> (&'static str, &'static str) {
+fn stack_tone(running: usize, total: usize, deployed: bool) -> (&'static str, &'static str) {
     match (running, total) {
-        (_, 0) => ("idle", "not deployed"),
+        _ if !deployed => ("idle", "not deployed"),
         (r, t) if r == t => ("ok", "running"),
         (0, _) => ("bad", "stopped"),
         _ => ("warn", "partial"),
@@ -69,8 +69,8 @@ pub async fn host(cx: &Cx) -> Result<impl View> {
                             <tbody>
                                 for s in stacks {
                                     let containers = host.stack_containers(&s.name);
-                                    let (running, total) = stack_summary(&containers);
-                                    let (tone, label) = stack_tone(running, total);
+                                    let (running, total) = stack_summary(&containers, &s.services);
+                                    let (tone, label) = stack_tone(running, total, !containers.is_empty());
                                     let used = Usage::sum(&containers);
                                     let issues = stack_issues(&containers);
                                     let updates = host.stack_updates(&s.name);

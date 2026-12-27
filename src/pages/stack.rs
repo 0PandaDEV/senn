@@ -38,7 +38,12 @@ pub async fn stack(cx: &Cx) -> Result<impl View> {
         .into_iter()
         .cloned()
         .collect::<Vec<_>>();
-    let (running, total) = stack_summary(&containers.iter().collect::<Vec<_>>());
+    let (running, total) = stack_summary(
+        &containers.iter().collect::<Vec<_>>(),
+        info.as_ref()
+            .map(|s| s.services.as_slice())
+            .unwrap_or_default(),
+    );
     let base = format!("/api/hosts/{id}/stacks/{name}");
     let updates = host.stack_updates(&name);
     let all = containers.iter().collect::<Vec<_>>();
@@ -56,10 +61,10 @@ pub async fn stack(cx: &Cx) -> Result<impl View> {
                             icon(name: Icon::Chevron, size: 14)
                             <strong>(name.clone())</strong>
                         </h2>
-                        if total > 0 {
+                        if !containers.is_empty() {
                             <span class=(format!("pill {}", if running == total { "ok" } else if running == 0 { "bad" } else { "warn" }))><i></i>(running) "/" (total) " running"</span>
                         } else {
-                            <span class="pill idle"><i></i>"not deployed"</span>
+                            <span class="pill idle"><i></i>"not deployed" if total > 0 { " 0/" (total) }</span>
                         }
                         if issues > 0 {
                             <span class="pill bad"><i></i>(issues) " unhealthy"</span>

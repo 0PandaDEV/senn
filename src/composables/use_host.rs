@@ -104,9 +104,20 @@ impl Host {
     }
 }
 
-pub fn stack_summary(containers: &[&ContainerInfo]) -> (usize, usize) {
-    let running = containers.iter().filter(|c| c.state == "running").count();
-    (running, containers.len())
+pub fn stack_summary(containers: &[&ContainerInfo], services: &[String]) -> (usize, usize) {
+    if services.is_empty() {
+        let running = containers.iter().filter(|c| c.state == "running").count();
+        return (running, containers.len());
+    }
+    let running = services
+        .iter()
+        .filter(|s| {
+            containers
+                .iter()
+                .any(|c| c.state == "running" && c.service.as_ref() == Some(*s))
+        })
+        .count();
+    (running, services.len())
 }
 
 #[derive(Clone, Copy, Default)]
