@@ -269,7 +269,10 @@ function mount(root: HTMLElement) {
     const list = (top: Traffic["tops"][number], limit: number) =>
       barList(
         top.title,
-        top.items.slice(0, limit).map((i) => ({ label: top.key === "country" ? countryName(i.value) : i.value, hits: Number(i.hits) })),
+        top.items
+          .map((i) => ({ label: top.key === "country" ? countryName(i.value) : i.value, hits: Number(i.hits) }))
+          .sort((a, b) => b.hits - a.hits || a.label.localeCompare(b.label))
+          .slice(0, limit),
         requests,
       );
     countries.innerHTML = list(data.tops.find((t) => t.key === "country")!, 12);

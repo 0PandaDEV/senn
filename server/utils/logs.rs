@@ -254,7 +254,7 @@ pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<V
     );
     let tops = futures::future::try_join_all(TOP.map(|(field, title, limit)| {
         let query = format!(
-            "{base} {field}:* | stats by ({field}) count() hits | sort by (hits desc) limit {limit}"
+            "{base} {field}:* | stats by ({field}) count() hits | sort by (hits desc, {field}) limit {limit}"
         );
         async move {
             let found = rows(query, from, to, None).await?;
