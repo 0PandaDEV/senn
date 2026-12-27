@@ -154,13 +154,13 @@ async fn post(path: &str, form: &[(&str, String)]) -> Result<String, String> {
 async fn rows(
     query: String,
     from: f64,
-    to: f64,
+    end: String,
     limit: Option<usize>,
 ) -> Result<Vec<Value>, String> {
     let mut form = vec![
         ("query", query),
         ("start", format!("{from:.9}")),
-        ("end", format!("{to:.9}")),
+        ("end", end),
     ];
     if let Some(n) = limit {
         form.push(("limit", n.to_string()));
@@ -175,10 +175,10 @@ async fn rows(
 pub async fn search(
     filter: &Filter,
     from: f64,
-    to: f64,
+    end: String,
     limit: usize,
 ) -> Result<Vec<Value>, String> {
-    let mut found = rows(filter.query(), from, to, Some(limit)).await?;
+    let mut found = rows(filter.query(), from, end, Some(limit)).await?;
     found.sort_by_cached_key(|r| {
         r["_time"]
             .as_str()
@@ -252,7 +252,7 @@ pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<V
             "{base} | stats count() requests, count() if (class:=\"4xx\") client_errors, count() if (class:=\"5xx\") server_errors, sum(bytes) bytes, quantile(0.95, duration) if (duration:*) p95, count_uniq(client) clients"
         ),
         from,
-        to,
+        format!("{to:.9}"),
         None,
     );
     let tops = futures::future::try_join_all(TOP.map(|(field, title, limit)| {
@@ -260,7 +260,7 @@ pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<V
             "{base} {field}:* | stats by ({field}) count() hits | sort by (hits desc, {field}) limit {limit}"
         );
         async move {
-            let found = rows(query, from, to, None).await?;
+            let found = rows(query, from, format!("{to:.9}"), None).await?;
             let items: Vec<Value> = found
                 .iter()
                 .map(|r| json!({ "value": r[field], "hits": r["hits"] }))

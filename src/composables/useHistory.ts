@@ -126,6 +126,16 @@ function mount(root: HTMLElement) {
   let pin: HTMLInputElement;
   let end: Follow;
   let oldest = "";
+  const edge = new Set<string>();
+  const identity = (r: Row) => [r._time, r.host, r.name, r._msg].join("\n");
+
+  const mark = (rows: Row[]) => {
+    const first = rows[0]?._time;
+    if (!first) return;
+    if (first !== oldest) edge.clear();
+    oldest = first;
+    for (const r of rows) if (r._time === first) edge.add(identity(r));
+  };
 
   const line = (r: Row) => {
     const where = r.stack && r.service ? `${r.stack}/${r.service}` : r.name;
@@ -160,28 +170,30 @@ function mount(root: HTMLElement) {
   const loadSearch = async (from: number, to: number, signal: AbortSignal) => {
     const reply = await get<{ full: boolean; lines: Row[] }>("/api/logs/search", { ...params(from, to), limit: String(PAGE) }, signal);
     body.replaceChildren(...reply.lines.map(line));
-    oldest = reply.lines[0]?._time ?? "";
+    oldest = "";
+    edge.clear();
+    mark(reply.lines);
     more.hidden = !reply.full;
     status.textContent = reply.lines.length ? `${reply.lines.length} lines` : "No matching logs";
   };
 
   const loadOlder = async () => {
     abort?.abort();
-    abort = new AbortController();
-    const [from] = span();
+    const current = new AbortController();
+    abort = current;
+    busy = false;
+    const [from, to] = span();
     end.set(false);
     more.disabled = true;
     try {
-      const to = Date.parse(oldest) / 1000;
-      const reply = await get<{ full: boolean; lines: Row[] }>("/api/logs/search", { ...params(from, to), limit: String(PAGE) }, abort.signal);
-      const height = body.scrollHeight;
-      body.prepend(...reply.lines.map(line));
-      body.scrollTop += body.scrollHeight - height;
-      oldest = reply.lines[0]?._time ?? oldest;
-      more.hidden = !reply.full;
+      const reply = await get<{ full: boolean; lines: Row[] }>("/api/logs/search", { ...params(from, to), until: oldest, limit: String(PAGE) }, current.signal);
+      const fresh = reply.lines.filter((r) => !edge.has(identity(r)));
+      end.prepend(fresh.map(line));
+      mark(reply.lines);
+      more.hidden = !reply.full || !fresh.length;
       status.textContent = `${body.childElementCount} lines`;
     } catch (e) {
-      if (!abort.signal.aborted) fail(e as Error);
+      if (!current.signal.aborted) fail(e as Error);
     } finally {
       more.disabled = false;
     }

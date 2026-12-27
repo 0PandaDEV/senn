@@ -47,7 +47,12 @@ pub async fn search(cx: &Cx) -> Result<Response> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(500)
         .clamp(1, 2000);
-    let lines = logs::search(&filter(&q), from, to, limit)
+    let end = q
+        .get("until")
+        .and_then(|v| v.parse::<jiff::Timestamp>().ok())
+        .and_then(|t| t.checked_add(jiff::SignedDuration::from_nanos(1)).ok())
+        .map_or_else(|| format!("{to:.9}"), |t| t.to_string());
+    let lines = logs::search(&filter(&q), from, end, limit)
         .await
         .map_err(|e| plain(502, &e))?;
     Ok(json(

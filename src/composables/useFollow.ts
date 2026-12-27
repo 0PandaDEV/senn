@@ -1,4 +1,4 @@
-export type Follow = { snap: () => void; set: (value: boolean) => void };
+export type Follow = { snap: () => void; set: (value: boolean) => void; prepend: (nodes: Node[]) => void };
 
 const SLACK = 2;
 const followed = new WeakMap<HTMLElement, Follow>();
@@ -8,6 +8,7 @@ export function follow(el: HTMLElement, changed?: (value: boolean) => void): Fol
   if (existing) return existing;
   let pinned = true;
   let last = 0;
+  let held = -1;
   const atEnd = () => el.scrollHeight - el.clientHeight - el.scrollTop <= SLACK;
   const pin = (value: boolean) => {
     if (value === pinned) return;
@@ -31,12 +32,21 @@ export function follow(el: HTMLElement, changed?: (value: boolean) => void): Fol
   };
   el.style.overflowAnchor = "none";
   el.addEventListener("scroll", () => {
-    if (el.clientHeight) track();
+    if (el.clientHeight && el.scrollTop !== held) track();
+    held = -1;
   });
   new ResizeObserver(snap).observe(el);
   new MutationObserver(snap).observe(el, { childList: true, subtree: true, characterData: true });
   const made: Follow = {
     snap,
+    prepend(nodes) {
+      const height = el.scrollHeight;
+      const top = el.scrollTop;
+      el.prepend(...nodes);
+      el.scrollTop = top + el.scrollHeight - height;
+      last = el.scrollTop;
+      held = el.scrollTop === top ? -1 : el.scrollTop;
+    },
     set(value) {
       pin(value);
       last = 0;
