@@ -44,6 +44,7 @@ struct Conn {
     cache: Mutex<Cache>,
     fetching: tokio::sync::Mutex<()>,
     refreshing: AtomicBool,
+    collect_logs: AtomicBool,
     resources: Mutex<HashMap<ResourceKind, (Instant, Value)>>,
     resources_version: AtomicU64,
     resources_refreshing: AtomicBool,
@@ -99,7 +100,8 @@ pub fn online(id: &str) -> bool {
 
 pub fn push_config(id: &str, mut config: AgentConfig) {
     if let Some(c) = conn(id) {
-        config.collect_logs = logs::enabled();
+        config.collect_logs &= logs::enabled();
+        c.collect_logs.store(config.collect_logs, Ordering::SeqCst);
         let _ = c.tx.send(ToAgent::Config { config });
         invalidate(&c, id);
     }
@@ -457,6 +459,7 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
         }),
         fetching: Default::default(),
         refreshing: AtomicBool::new(false),
+        collect_logs: AtomicBool::new(false),
         resources: Default::default(),
         resources_version: AtomicU64::new(0),
         resources_refreshing: AtomicBool::new(false),
@@ -516,7 +519,10 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                     .insert(agent_id.clone(), connection.clone());
                 drop(old);
                 let mut config = record.config;
-                config.collect_logs = logs::enabled();
+                config.collect_logs &= logs::enabled();
+                connection
+                    .collect_logs
+                    .store(config.collect_logs, Ordering::SeqCst);
                 let _ = connection.tx.send(ToAgent::Welcome { config });
                 hello = true;
                 tracing::info!("agent {} ({}) connected", record.name, agent_id);
@@ -577,6 +583,9 @@ pub async fn serve(agent_id: String, socket: WebSocket) {
                 }
                 invalidate(&connection, &agent_id);
                 emit(&agent_id, "docker", Value::Null);
+            }
+            FromAgent::Logs { seq, .. } if !connection.collect_logs.load(Ordering::SeqCst) => {
+                let _ = connection.tx.send(ToAgent::LogsAck { seq, ok: true });
             }
             FromAgent::Logs { seq, lines } => {
                 let agent = agent_id.clone();

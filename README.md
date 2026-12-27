@@ -75,7 +75,7 @@ If storage is down the panel buffers samples in memory for 5 minutes, then drops
 
 ## Logs and traffic
 
-With `SENN_LOGS_URL` set, every agent sends its container logs and the host journal to VictoriaLogs. Search them under Log search. Logs are kept for 30 days or until they reach 5 GiB, change that with `SENN_LOGS_RETENTION` and `SENN_LOGS_MAX_SIZE`. Logs can contain secrets, anyone signed in to the panel can read them.
+With `SENN_LOGS_URL` set, an agent can send its container logs and the host journal to VictoriaLogs. Turn this on or off per host under Agents, Edit. New agents start with it on, agents added before this setting start with it off. Search them under Log search. Logs are kept for 30 days or until they reach 5 GiB, change that with `SENN_LOGS_RETENTION` and `SENN_LOGS_MAX_SIZE`. Logs can contain secrets, anyone signed in to the panel can read them.
 
 Traffic shows requests, errors, response times and top paths, domains and clients, read from the access logs of containers whose image name contains `caddy`, `nginx` or `traefik`, and of host systemd services with those names that log to the journal. Access logs written to files are not read.
 

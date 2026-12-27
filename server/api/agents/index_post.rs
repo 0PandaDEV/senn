@@ -26,7 +26,10 @@ pub async fn create(cx: &Cx, Json(body): Json<Value>) -> Result<Response> {
     if name.is_empty() || name.len() > 64 {
         return Err(plain(400, "Give the agent a name (max 64 characters)"));
     }
-    let cfg = AgentConfig::default();
+    let cfg = AgentConfig {
+        collect_logs: true,
+        ..Default::default()
+    };
     let (record, token) = create_agent(&name, &cfg)
         .await
         .map_err(|e| plain(500, &e))?;

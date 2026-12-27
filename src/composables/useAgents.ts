@@ -44,6 +44,7 @@ function agentConfig(form: HTMLFormElement) {
       address: String(data.address ?? ""),
       channel: String(data.channel ?? "stable"),
       selfUpdate: data.selfUpdate !== "off",
+      collectLogs: data.collectLogs === undefined ? undefined : data.collectLogs === "on",
     },
   };
 }
@@ -157,6 +158,8 @@ document.addEventListener("click", async (event) => {
     if (edit.dataset.channel && ![...channel.options].some((o) => o.value === edit.dataset.channel)) channel.add(new Option(`Pin to ${edit.dataset.channel}`, edit.dataset.channel));
     channel.value = edit.dataset.channel ?? "stable";
     (form.elements.namedItem("selfUpdate") as HTMLSelectElement).value = edit.dataset.selfUpdate ?? "on";
+    const logs = form.elements.namedItem("collectLogs") as HTMLSelectElement | null;
+    if (logs) logs.value = edit.dataset.collectLogs ?? "off";
     const address = form.elements.namedItem("address") as HTMLInputElement;
     address.value = edit.dataset.address ?? "";
     address.placeholder = edit.dataset.detected ? `${edit.dataset.detected} (detected)` : "detected automatically";

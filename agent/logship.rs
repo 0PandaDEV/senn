@@ -22,6 +22,8 @@ use handlers::Ctx;
 
 const FILE: &str = "log-cursors.json";
 const JOURNAL: &str = "journal";
+const PAUSED: &str = "paused";
+const SINCE: &str = "since";
 const BACKFILL: u32 = 1000;
 const BATCH_LINES: usize = 500;
 const BATCH_BYTES: usize = 512 * 1024;
@@ -46,20 +48,46 @@ pub async fn run(
     out: mpsc::UnboundedSender<FromAgent>,
     mut acks: mpsc::UnboundedReceiver<(u64, bool)>,
 ) {
-    while !ctx.config().collect_logs {
-        tokio::time::sleep(DISCOVER).await;
-    }
     let path = ctx.state_dir.join(FILE);
-    let mut saved: Cursors = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
+    let mut seq = 0;
+    loop {
+        while !ctx.config().collect_logs {
+            pause(&path);
+            tokio::time::sleep(DISCOVER).await;
+        }
+        let disabled = async {
+            while ctx.config().collect_logs {
+                tokio::time::sleep(DISCOVER).await;
+            }
+        };
+        tokio::select! {
+            () = ship(&ctx, &path, &out, &mut acks, &mut seq) => return,
+            () = disabled => {}
+        }
+    }
+}
+
+async fn ship(
+    ctx: &Arc<Ctx>,
+    path: &Path,
+    out: &mpsc::UnboundedSender<FromAgent>,
+    acks: &mut mpsc::UnboundedReceiver<(u64, bool)>,
+    seq: &mut u64,
+) {
+    let mut saved = load(path);
+    if saved.remove(PAUSED).is_some() {
+        saved.insert(SINCE.into(), jiff::Timestamp::now().to_string());
+        save(path, &saved);
+    }
     let read: Read = Arc::new(Mutex::new(saved.clone()));
     let (tx, mut rx) = mpsc::channel::<Item>(QUEUE);
     let mut readers = JoinSet::new();
     readers.spawn(containers(ctx.clone(), read, tx.clone()));
-    readers.spawn(journal(saved.get(JOURNAL).cloned(), tx));
-    let mut seq = 0;
+    let since = saved
+        .get(SINCE)
+        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+        .map(|t| t.as_second());
+    readers.spawn(journal(saved.get(JOURNAL).cloned(), since, tx));
     while let Some(first) = rx.recv().await {
         tokio::time::sleep(GATHER).await;
         let mut bytes = first.line.msg.len();
@@ -71,12 +99,9 @@ pub async fn run(
         }
         let lines: Vec<LogLine> = batch.iter().map(|i| i.line.clone()).collect();
         loop {
-            while !ctx.config().collect_logs {
-                tokio::time::sleep(DISCOVER).await;
-            }
-            seq += 1;
+            *seq += 1;
             let msg = FromAgent::Logs {
-                seq,
+                seq: *seq,
                 lines: lines.clone(),
             };
             if out.send(msg).is_err() {
@@ -84,7 +109,7 @@ pub async fn run(
             }
             let ack = tokio::time::timeout(ACK_WAIT, async {
                 while let Some((n, ok)) = acks.recv().await {
-                    if n == seq {
+                    if n == *seq {
                         return ok;
                     }
                 }
@@ -98,7 +123,21 @@ pub async fn run(
         for item in batch {
             saved.insert(item.key, item.cursor);
         }
-        save(&path, &saved);
+        save(path, &saved);
+    }
+}
+
+fn load(path: &Path) -> Cursors {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+fn pause(path: &Path) {
+    let saved = load(path);
+    if !saved.is_empty() && !saved.contains_key(PAUSED) {
+        save(path, &Cursors::from([(PAUSED.into(), String::new())]));
     }
 }
 
@@ -195,11 +234,12 @@ async fn containers(ctx: Arc<Ctx>, read: Read, tx: mpsc::Sender<Item>) {
 
 async fn follow(ctx: Arc<Ctx>, c: ContainerInfo, name: String, read: Read, tx: mpsc::Sender<Item>) {
     let key = format!("c:{name}");
-    let after = read
-        .lock()
-        .expect("cursor lock")
-        .get(&key)
-        .and_then(|t| t.parse::<jiff::Timestamp>().ok());
+    let after = {
+        let read = read.lock().expect("cursor lock");
+        read.get(&key)
+            .or_else(|| read.get(SINCE))
+            .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+    };
     let since = after.map(|t| t.as_second() as i32);
     let proxy = image_proxy(&c.image);
     let mut logs = std::pin::pin!(docker::logs(&ctx.docker, &c.id, BACKFILL, true, since));
@@ -282,13 +322,14 @@ fn journal_item(entry: &Value) -> Option<Item> {
     })
 }
 
-async fn journal(mut cursor: Option<String>, tx: mpsc::Sender<Item>) {
+async fn journal(mut cursor: Option<String>, since: Option<i64>, tx: mpsc::Sender<Item>) {
     loop {
         let mut command = tokio::process::Command::new("journalctl");
         command.args(["--follow", "--output=json", "--quiet", "--all"]);
-        match &cursor {
-            Some(c) => command.args(["--no-tail", &format!("--after-cursor={c}")]),
-            None => command.arg(format!("--lines={BACKFILL}")),
+        match (&cursor, since) {
+            (Some(c), _) => command.args(["--no-tail", &format!("--after-cursor={c}")]),
+            (None, Some(s)) => command.args(["--no-tail", &format!("--since=@{s}")]),
+            (None, None) => command.arg(format!("--lines={BACKFILL}")),
         };
         let child = command
             .stdout(Stdio::piped())

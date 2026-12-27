@@ -14,11 +14,9 @@ use crate::{
 #[component]
 async fn history(cx: &Cx, kind: &str) -> Result<impl View> {
     let _ = cx;
-    let agents: Vec<(String, String)> = state::agents()
-        .await
-        .into_iter()
-        .map(|a| (a.id, a.name))
-        .collect();
+    let records = state::agents().await;
+    let silent = !records.iter().any(|a| a.config.collect_logs);
+    let agents: Vec<(String, String)> = records.into_iter().map(|a| (a.id, a.name)).collect();
     Ok(view! {
         if logs::enabled() {
             <section class="metrics history" data-history=(kind.to_string())>
@@ -49,6 +47,9 @@ async fn history(cx: &Cx, kind: &str) -> Result<impl View> {
                     <input type="search" class="history-text" data-history-text="" placeholder=(if kind == "search" { "Search logs" } else { "Search IP, path, country" }) aria-label="Search">
                     </div>
                 </div>
+                if silent {
+                    <p class="banner">"No host is sending logs. Turn it on under " <a href="/agents">"Agents"</a> ", Edit."</p>
+                }
                 <p class="banner bad" data-history-error="" hidden=(true)></p>
                 <div data-history-out=""></div>
             </section>

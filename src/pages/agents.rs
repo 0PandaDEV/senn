@@ -12,7 +12,7 @@ use crate::{
         icon::{Icon, icon},
     },
     layouts::shell::shell,
-    server::utils::{format::ago, hub, release, state},
+    server::utils::{format::ago, hub, logs, release, state},
 };
 
 fn next_run(expr: &str) -> String {
@@ -134,7 +134,7 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                                         if online && behind.is_some() {
                                             job_button(url: format!("/api/agents/{}/upgrade", a.id), title: format!("Update agent {}", a.name), label: "Update", glyph: Icon::Update, text: true)
                                         }
-                                        <button type="button" class="button" data-edit-agent=(a.id.clone()) data-channel=(a.config.channel.clone()) data-self-update=(if a.config.self_update { "on" } else { "off" }) data-name=(a.name.clone()) data-policy=(a.config.policy_default()) data-update-cron=(a.config.update_cron.clone()) data-self-update-cron=(a.config.self_update_cron.clone()) data-address=(a.address.clone().unwrap_or_default()) data-detected=(a.info.as_ref().and_then(|i| i.address.clone()).unwrap_or_default())>
+                                        <button type="button" class="button" data-edit-agent=(a.id.clone()) data-channel=(a.config.channel.clone()) data-self-update=(if a.config.self_update { "on" } else { "off" }) data-name=(a.name.clone()) data-policy=(a.config.policy_default()) data-update-cron=(a.config.update_cron.clone()) data-self-update-cron=(a.config.self_update_cron.clone()) data-collect-logs=(if a.config.collect_logs { "on" } else { "off" }) data-address=(a.address.clone().unwrap_or_default()) data-detected=(a.info.as_ref().and_then(|i| i.address.clone()).unwrap_or_default())>
                                             icon(name: Icon::Pencil)
                                             <span>"Edit"</span>
                                         </button>
@@ -220,6 +220,19 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                             <span>"Image check schedule " <small>"cron, host time"</small></span>
                             <input name="updateCron" data-cron="" placeholder="0 */6 * * *" autocomplete="off" spellcheck="false" required=(true)>
                         </label>
+                        if logs::enabled() {
+                            <div class="dialog-section">
+                                <h3>"Logs"</h3>
+                                <p>"Stored logs can contain secrets, anyone signed in to the panel can read them."</p>
+                            </div>
+                            <label class="field">
+                                <span>"Container and host logs"</span>
+                                <select name="collectLogs" data-select="">
+                                    <option value="on">"Send to this panel"</option>
+                                    <option value="off">"Keep on the host"</option>
+                                </select>
+                            </label>
+                        }
                         <div class="dialog-actions">
                             <button type="submit" class="button primary">"Done"</button>
                         </div>
