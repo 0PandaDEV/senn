@@ -181,7 +181,7 @@ fn link(path: &str) -> Option<String> {
 
 fn dispatch(enabled: impl Fn(&NotifyConfig) -> bool, msg: Message) {
     let cfg = current();
-    if !cfg.enabled || !enabled(&cfg) {
+    if !cfg.enabled || !enabled(&cfg) || cfg.urls().is_empty() {
         return;
     }
     tokio::spawn(async move {

@@ -36,12 +36,6 @@ pub async fn save(cx: &Cx, Json(body): Json<Value>) -> Result<Response> {
     for u in probe.urls() {
         notify::validate(&u).map_err(|e| plain(400, &e))?;
     }
-    if enabled && probe.urls().is_empty() {
-        return Err(plain(
-            400,
-            "Add at least one notification URL to turn notifications on",
-        ));
-    }
     let cfg = NotifyConfig {
         enabled,
         targets,
