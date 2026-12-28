@@ -5,7 +5,7 @@ import { TimePicker, formatAbs, isNow, relativeFor, resolve } from "./useTimeRan
 import type { RangeExpr, Refresh } from "./useTimeRange.js";
 
 type Def = { id: string; metric: string; label: string; scale?: number; dashed?: boolean; by?: string };
-type ChartDef = { group: string; title: string; unit: Unit; log?: boolean; hint?: string; defs: Def[] };
+type ChartDef = { group: string; title: string; unit: Unit; log?: boolean; mirror?: boolean; hint?: string; defs: Def[] };
 type Scope = { stack?: string; container?: string };
 type Sample = {
   agent: string;
@@ -28,6 +28,7 @@ const host = (name: string) => `senn_host_${name}`;
 const ctr = (name: string) => `senn_container_${name}`;
 const chart = (group: string, title: string, unit: Unit, defs: Def[], hint?: string): ChartDef => ({ group, title, unit, hint, defs });
 const log2 = (def: ChartDef): ChartDef => ({ ...def, log: true });
+const mirror = (def: ChartDef): ChartDef => ({ ...def, mirror: true });
 const PSI = "Pressure stall info is off in this kernel. Boot with psi=1 to enable it.";
 const by = (label: string): Partial<Def> => ({ by: label });
 const bits = (extra: Partial<Def> = {}): Partial<Def> => ({ scale: 8, ...extra });
@@ -60,10 +61,10 @@ const SETS: Record<string, ChartDef[]> = {
     chart("Memory", "Swap", "bytes", [d("used", host("swap_used_bytes"), "Used"), d("total", host("swap_total_bytes"), "Total", { dashed: true })]),
     chart("Memory", "Swap activity", "rate", [d("in", host("swap_in_bytes_per_second"), "Swap in"), d("out", host("swap_out_bytes_per_second"), "Swap out")]),
     chart("Disk", "Disk usage", "bytes", [d("used", host("disk_used_bytes"), "Used"), d("total", host("disk_total_bytes"), "Total", { dashed: true })]),
-    chart("Disk", "Disk throughput", "rate", [d("read", host("io_read_bytes_per_second"), "Read"), d("write", host("io_write_bytes_per_second"), "Write")]),
+    mirror(chart("Disk", "Disk throughput", "rate", [d("read", host("io_read_bytes_per_second"), "Read"), d("write", host("io_write_bytes_per_second"), "Write")])),
     log2(chart("Disk", "Disk operations", "ops", [d("read", host("io_read_ops_per_second"), "Reads"), d("write", host("io_write_ops_per_second"), "Writes")])),
     chart("Disk", "Disk busy", "percent", [d("busy", host("io_busy_percent"), "Busiest disk")]),
-    chart("Network", "Network traffic", "bits", [d("rx", host("net_rx_bytes_per_second"), "In", bits()), d("tx", host("net_tx_bytes_per_second"), "Out", bits())]),
+    mirror(chart("Network", "Network traffic", "bits", [d("rx", host("net_rx_bytes_per_second"), "In", bits()), d("tx", host("net_tx_bytes_per_second"), "Out", bits())])),
     log2(chart("Network", "Network packets", "ops", [d("rx", host("net_rx_packets_per_second"), "In"), d("tx", host("net_tx_packets_per_second"), "Out")])),
     log2(chart("Network", "Network errors and drops", "ops", [d("rx", host("net_rx_errors_per_second"), "In"), d("tx", host("net_tx_errors_per_second"), "Out")])),
     log2(chart("System", "Processes", "number", [
@@ -98,9 +99,9 @@ const SETS: Record<string, ChartDef[]> = {
     log2(chart("Resources", "CPU throttling", "ops", [d("thr", ctr("cpu_throttled_per_second"), "Throttled periods", by("service"))])),
     chart("Resources", "Memory", "bytes", [d("mem", ctr("mem_bytes"), "Memory", by("service"))]),
     log2(chart("Resources", "Processes", "number", [d("pids", ctr("pids"), "Processes", by("service"))])),
-    chart("Network", "Network traffic", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits(by("sum"))), d("tx", ctr("net_tx_bytes_per_second"), "Out", bits(by("sum")))]),
+    mirror(chart("Network", "Network traffic", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits(by("sum"))), d("tx", ctr("net_tx_bytes_per_second"), "Out", bits(by("sum")))])),
     log2(chart("Network", "Network packets", "ops", [d("rx", ctr("net_rx_packets_per_second"), "In", by("sum")), d("tx", ctr("net_tx_packets_per_second"), "Out", by("sum"))])),
-    chart("Disk", "Disk throughput", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read", by("sum")), d("write", ctr("io_write_bytes_per_second"), "Write", by("sum"))]),
+    mirror(chart("Disk", "Disk throughput", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read", by("sum")), d("write", ctr("io_write_bytes_per_second"), "Write", by("sum"))])),
     log2(chart("Disk", "Disk operations", "ops", [d("read", ctr("io_read_ops_per_second"), "Reads", by("sum")), d("write", ctr("io_write_ops_per_second"), "Writes", by("sum"))])),
     chart("State", "Containers", "count", [d("running", ctr("running"), "Running", by("sum")), d("stopped", ctr("running"), "Not running", by("stopped"))]),
     chart("State", "Health checks", "count", [d("ok", ctr("healthy"), "Healthy", by("sum")), d("bad", ctr("healthy"), "Unhealthy", by("stopped"))]),
@@ -112,9 +113,9 @@ const SETS: Record<string, ChartDef[]> = {
     chart("Resources", "Memory", "bytes", [d("mem", ctr("mem_bytes"), "Memory"), d("limit", ctr("mem_limit_bytes"), "Limit", { dashed: true })]),
     chart("Resources", "Memory of limit", "percent", [d("memp", ctr("mem_percent"), "Memory")]),
     log2(chart("Resources", "Processes", "number", [d("pids", ctr("pids"), "Processes")])),
-    chart("Network", "Network traffic", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits()), d("tx", ctr("net_tx_bytes_per_second"), "Out", bits())]),
+    mirror(chart("Network", "Network traffic", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits()), d("tx", ctr("net_tx_bytes_per_second"), "Out", bits())])),
     log2(chart("Network", "Network packets", "ops", [d("rx", ctr("net_rx_packets_per_second"), "In"), d("tx", ctr("net_tx_packets_per_second"), "Out")])),
-    chart("Disk", "Disk throughput", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read"), d("write", ctr("io_write_bytes_per_second"), "Write")]),
+    mirror(chart("Disk", "Disk throughput", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read"), d("write", ctr("io_write_bytes_per_second"), "Write")])),
     log2(chart("Disk", "Disk operations", "ops", [d("read", ctr("io_read_ops_per_second"), "Reads"), d("write", ctr("io_write_ops_per_second"), "Writes")])),
     chart("State", "State", "count", [
       d("running", ctr("running"), "Running"),
@@ -344,7 +345,7 @@ class Panel {
         heading.textContent = group;
         grid.append(heading);
       }
-      const chart = new Chart(grid, { title: def.title, unit: def.unit, log: def.log });
+      const chart = new Chart(grid, { title: def.title, unit: def.unit, log: def.log, mirror: def.mirror });
       const slot: Slot = { chart, def, lines: new Map(), order: [], visible: false, onScreen: false, dirty: true, loaded: false, blank: false, step: 1 };
       chart.el.classList.toggle("wide", def.defs.length > 3 || def.defs.some((d) => d.by === "container" || d.by === "service"));
       this.observer.observe(chart.el);

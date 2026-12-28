@@ -2,7 +2,7 @@ export type Unit = "percent" | "bytes" | "rate" | "bits" | "count" | "number" | 
 export type Point = [number, number, number, number];
 export type Line = { id: string; label: string; color: string; points: Point[]; dashed?: boolean; hidden?: boolean };
 export type Span = { from: number; to: number; step: number };
-export type ChartOptions = { title: string; unit: Unit; log?: boolean };
+export type ChartOptions = { title: string; unit: Unit; log?: boolean; bars?: boolean; mirror?: boolean; compact?: boolean; over?: string };
 
 const font = () => `${0.75 * parseFloat(getComputedStyle(document.documentElement).fontSize)}px "Commit Mono", ui-monospace, monospace`;
 const PAD = { top: 10, right: 12, bottom: 28 };
@@ -148,9 +148,9 @@ function yScale(lines: Line[], from: number, to: number, unit: Unit, log: boolea
     for (const line of set)
       for (const p of line.points) {
         if (p[0] < from || p[0] > to) continue;
-        if (p[1] < min) min = p[1];
-        if (p[1] > max) max = p[1];
-        if (p[1] > 0 && p[1] < smallest) smallest = p[1];
+        if (p[3] < min) min = p[3];
+        if (p[3] > max) max = p[3];
+        if (p[3] > 0 && p[3] < smallest) smallest = p[3];
       }
     return { min, max, smallest };
   };
@@ -165,6 +165,24 @@ function yScale(lines: Line[], from: number, to: number, unit: Unit, log: boolea
   if (log && smallest < Infinity && max >= Math.max(1, smallest) * 8) return logScale(Math.max(0, min), smallest, max);
   if (max === -Infinity) return linearScale(0, 0, unit);
   return linearScale(Math.max(0, min), Math.max(0, max), unit);
+}
+
+function mirrored(lines: Line[], from: number, to: number, unit: Unit): Scale {
+  let max = 0;
+  for (const line of lines) for (const p of line.points) if (p[0] >= from && p[0] <= to && p[3] > max) max = p[3];
+  const { ticks } = linearScale(0, max, unit);
+  const top = ticks[ticks.length - 1]!;
+  return { ticks: [...ticks.slice(1).reverse().map((v) => -v), ...ticks], at: (v) => (v + top) / (2 * top), log: false };
+}
+
+function stacked(lines: Line[]): number {
+  const sums = new Map<number, number>();
+  for (const line of lines) for (const p of line.points) sums.set(p[0], (sums.get(p[0]) ?? 0) + p[3]);
+  return Math.max(0, ...sums.values());
+}
+
+function slotEnd(start: number, span: Span): number {
+  return Math.min(span.to, (Math.floor(start / span.step) + 1) * span.step);
 }
 
 function xTicks(span: Span, width: number): { t: number; label: string; major: boolean }[] {
@@ -217,10 +235,9 @@ export class Chart {
   private resort = true;
   private local = false;
   private tipHead: HTMLElement | null = null;
-  private tipRows = new Map<string, { row: HTMLElement; value: HTMLElement; band: HTMLElement | null }>();
+  private tipRows = new Map<string, { row: HTMLElement; value: HTMLElement }>();
   private tipOrder = "";
   private tipV = 0;
-  private tipB = 0;
   private tipKey = "";
   private tipW = 0;
   private tipH = 0;
@@ -238,6 +255,10 @@ export class Chart {
   private awayBound = false;
   readonly unit: Unit;
   private log: boolean;
+  private bars: boolean;
+  private over: string;
+  private mirror: boolean;
+  private compact: boolean;
   onCursor: (t: number | null) => void = () => {};
   onZoom: (from: number, to: number) => void = () => {};
   onZoomOut: () => void = () => {};
@@ -245,6 +266,10 @@ export class Chart {
   constructor(parent: HTMLElement, options: ChartOptions) {
     this.unit = options.unit;
     this.log = options.log ?? false;
+    this.bars = options.bars ?? false;
+    this.mirror = options.mirror ?? false;
+    this.compact = options.compact ?? options.bars ?? false;
+    this.over = options.over ?? "highest in";
     this.el = document.createElement("section");
     this.el.className = "chart";
     const head = document.createElement("header");
@@ -357,8 +382,8 @@ export class Chart {
       if (card.swatch.style.background !== line.color) card.swatch.style.background = line.color;
       text(card.label, line.label);
       text(card.last, show(stats[0] ?? null));
-      [stats[1]!, stats[2]!, stats[3]!].forEach((v, i) => text(card.cells[i]!, show(v)));
-      entries.push({ card, max: stats[3] ?? -Infinity });
+      card.cells.forEach((cell, i) => text(cell, show(stats[i + 1] ?? null)));
+      entries.push({ card, max: stats[this.bars ? 0 : 3] ?? -Infinity });
     }
     if (resort) {
       entries.sort((a, b) => b.max - a.max);
@@ -381,7 +406,7 @@ export class Chart {
     const range = document.createElement("span");
     range.className = "chart-card-range";
     const cells: Text[] = [];
-    for (const name of ["Min", "Avg", "Max"]) {
+    for (const name of this.compact ? [] : ["Min", "Avg", "Max"]) {
       const cell = document.createElement("span");
       const small = document.createElement("small");
       small.textContent = name;
@@ -390,7 +415,8 @@ export class Chart {
       range.append(cell);
       cells.push(value);
     }
-    el.append(head, last, range);
+    el.append(head, last);
+    if (cells.length) el.append(range);
     const card: Card = { el, swatch, label, last, cells, line };
     el.addEventListener("click", () => {
       card.line.hidden = !card.line.hidden;
@@ -412,9 +438,9 @@ export class Chart {
       if (p[3] > max) max = p[3];
       sum += p[1];
       n++;
-      last = p[1];
+      last = p[3];
     }
-    return n ? [last, min, sum / n, max] : [null, null, null, null];
+    return n ? [this.bars ? sum : last, min, sum / n, max] : [null, null, null, null];
   }
 
   private resize() {
@@ -545,10 +571,10 @@ export class Chart {
 
     const { from, to, step } = this.span;
     const visible = this.lines.filter((l) => !l.hidden);
-    const scale = yScale(visible, from, to, this.unit, this.log);
+    const scale = this.bars ? linearScale(0, stacked(visible), this.unit) : this.mirror ? mirrored(visible, from, to, this.unit) : yScale(visible, from, to, this.unit, this.log);
     const ticks = scale.ticks;
     this.scaleEl.hidden = !scale.log;
-    const labels = ticks.map((v) => formatValue(v, this.unit));
+    const labels = ticks.map((v) => formatValue(Math.abs(v), this.unit));
     this.need = Math.ceil(Math.max(0, ...labels.map((l) => ctx.measureText(l).width))) + 10;
     let shared = this.need;
     for (const c of charts) {
@@ -604,7 +630,20 @@ export class Chart {
     ctx.clip();
     const gap = Math.max(step * 2.5, 5);
     const filled = visible.filter((l) => !l.dashed).length <= 2;
-    for (const line of visible) {
+    const base = new Map<number, number>();
+    for (const line of this.bars ? visible : []) {
+      ctx.fillStyle = line.color;
+      for (const p of line.points) {
+        if (!p[3]) continue;
+        const below = base.get(p[0]) ?? 0;
+        const top = Y(below + p[3]);
+        ctx.fillRect(X(p[0]), top, Math.max(1, X(slotEnd(p[0], this.span)) - X(p[0]) - 1), Math.max(1, Y(below) - top));
+        base.set(p[0], below + p[3]);
+      }
+    }
+    for (const line of this.bars ? [] : visible) {
+      const sign = this.sign(line);
+      const floor = this.mirror ? Y(0) : y1;
       const segments: Point[][] = [];
       let current: Point[] = [];
       for (const p of line.points) {
@@ -621,7 +660,7 @@ export class Chart {
         if (X(seg[seg.length - 1]![0]) - X(seg[0]![0]) < 4) {
           ctx.fillStyle = line.color;
           ctx.beginPath();
-          ctx.arc(X(seg[0]![0]), Y(seg[0]![1]), 2, 0, Math.PI * 2);
+          ctx.arc(X(seg[0]![0]), Y(sign * seg[0]![3]), 2, 0, Math.PI * 2);
           ctx.fill();
           continue;
         }
@@ -629,9 +668,9 @@ export class Chart {
           ctx.globalAlpha = 0.18;
           ctx.fillStyle = line.color;
           ctx.beginPath();
-          ctx.moveTo(X(seg[0]![0]), y1);
-          for (const p of seg) ctx.lineTo(X(p[0]), Y(p[1]));
-          ctx.lineTo(X(seg[seg.length - 1]![0]), y1);
+          ctx.moveTo(X(seg[0]![0]), floor);
+          for (const p of seg) ctx.lineTo(X(p[0]), Y(sign * p[3]));
+          ctx.lineTo(X(seg[seg.length - 1]![0]), floor);
           ctx.closePath();
           ctx.fill();
           ctx.globalAlpha = 1;
@@ -641,12 +680,16 @@ export class Chart {
         ctx.lineJoin = "round";
         ctx.setLineDash(line.dashed ? [5, 4] : []);
         ctx.beginPath();
-        seg.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))));
+        seg.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(sign * p[3])) : ctx.moveTo(X(p[0]), Y(sign * p[3]))));
         ctx.stroke();
         ctx.setLineDash([]);
       }
     }
     ctx.restore();
+  }
+
+  private sign(line: Line): number {
+    return this.mirror && this.lines.indexOf(line) === 1 ? -1 : 1;
   }
 
   private paintOverlay() {
@@ -688,11 +731,11 @@ export class Chart {
     const rows: { line: Line; p: Point }[] = [];
     for (const line of this.lines) {
       if (line.hidden) continue;
-      const p = nearest(line.points, at);
+      const p = this.bars ? line.points.findLast((p) => p[0] <= at) : nearest(line.points, at);
       if (p && Math.abs(p[0] - at) <= Math.max(this.span.step * 1.5, 3)) rows.push({ line, p });
     }
-    for (const { line, p } of rows) {
-      const y = Y(p[1]);
+    for (const { line, p } of this.bars ? [] : rows) {
+      const y = Y(this.sign(line) * p[3]);
       if (y < y0 - 2 || y > y1 + 2) continue;
       ctx.fillStyle = line.color;
       ctx.beginPath();
@@ -707,12 +750,10 @@ export class Chart {
     this.tipW = 0;
     this.tipH = 0;
     this.tipV = 0;
-    this.tipB = 0;
     this.tipSide = "r";
     this.tip.style.minWidth = "";
     this.tip.style.minHeight = "";
     this.tip.style.removeProperty("--tip-v");
-    this.tip.style.removeProperty("--tip-b");
     this.tip.hidden = true;
   }
 
@@ -722,20 +763,16 @@ export class Chart {
       this.resetTip();
       return;
     }
-    const banded = this.span.step > 1;
-    const key = `${banded}:${visible.map((l) => l.id).join("|")}`;
+    const key = visible.map((l) => l.id).join("|");
     if (key !== this.tipKey || !this.tipHead) {
       this.tipKey = key;
       this.tipOrder = "";
       this.tipW = 0;
       this.tipH = 0;
       this.tipV = 0;
-      this.tipB = 0;
       this.tip.style.minWidth = "";
       this.tip.style.minHeight = "";
       this.tip.style.removeProperty("--tip-v");
-      this.tip.style.removeProperty("--tip-b");
-      this.tip.classList.toggle("banded", banded);
       const head = document.createElement("div");
       head.className = "chart-tip-time";
       this.tipHead = head;
@@ -750,20 +787,21 @@ export class Chart {
         label.textContent = line.label;
         const value = document.createElement("b");
         row.append(swatch, label, value);
-        let band: HTMLElement | null = null;
-        if (banded) {
-          band = document.createElement("small");
-          row.append(band);
-        }
-        this.tipRows.set(line.id, { row, value, band });
+        this.tipRows.set(line.id, { row, value });
         nodes.push(row);
       }
       this.tip.replaceChildren(...nodes);
     }
     const data = new Map(rows.map((r) => [r.line.id, r.p]));
-    this.tipHead.textContent = formatTime(rows[0]?.p[0] || t);
+    const start = rows[0]?.p[0] || t;
+    let head = formatTime(start);
+    if (this.bars) {
+      head += ` – ${clock(new Date(slotEnd(start, this.span) * 1000), true)}`;
+      if (rows.length > 1) head += ` · ${formatValue(rows.reduce((sum, r) => sum + r.p[3], 0), this.unit)} total`;
+    } else if (this.span.step > 1) head += ` · ${this.over} ${duration(this.span.step)}`;
+    this.tipHead.textContent = head;
     const ordered = visible
-      .map((line, i) => ({ line, i, v: data.get(line.id)?.[1] ?? -Infinity }))
+      .map((line, i) => ({ line, i, v: data.get(line.id)?.[3] ?? -Infinity }))
       .sort((a, b) => b.v - a.v || a.i - b.i)
       .map((e) => e.line);
     const order = ordered.map((l) => l.id).join("|");
@@ -775,23 +813,14 @@ export class Chart {
       const cell = this.tipRows.get(line.id);
       if (!cell) continue;
       const p = data.get(line.id);
-      cell.value.textContent = p ? formatValue(p[1], this.unit) : "–";
-      if (cell.band) cell.band.textContent = p ? `${formatValue(p[2], this.unit)} – ${formatValue(p[3], this.unit)}` : "";
+      cell.value.textContent = p ? formatValue(p[3], this.unit) : "–";
     }
     this.tip.hidden = false;
     let v = this.tipV;
-    let bw = this.tipB;
-    for (const cell of this.tipRows.values()) {
-      v = Math.max(v, cell.value.offsetWidth);
-      if (cell.band) bw = Math.max(bw, cell.band.offsetWidth);
-    }
+    for (const cell of this.tipRows.values()) v = Math.max(v, cell.value.offsetWidth);
     if (v > this.tipV) {
       this.tipV = v;
       this.tip.style.setProperty("--tip-v", `${v}px`);
-    }
-    if (bw > this.tipB) {
-      this.tipB = bw;
-      this.tip.style.setProperty("--tip-b", `${bw}px`);
     }
     const width = this.tip.offsetWidth;
     const height = this.tip.offsetHeight;

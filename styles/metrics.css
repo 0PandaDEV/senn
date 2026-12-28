@@ -119,6 +119,10 @@
       background: var(--element-hover);
     }
 
+    &:not(:has(.chart-card-range)) {
+      min-width: 5rem;
+    }
+
     &.off {
       opacity: 0.45;
 
@@ -219,10 +223,6 @@
     font-size: var(--text-sm);
     pointer-events: none;
     white-space: nowrap;
-
-    &.banded {
-      grid-template-columns: auto minmax(0, 1fr) minmax(var(--tip-v, 0px), auto) minmax(var(--tip-b, 0px), auto);
-    }
   }
 
   .chart-tip-time {
@@ -250,12 +250,6 @@
     b {
       padding-left: var(--space-16);
       font-weight: 500;
-      font-variant-numeric: tabular-nums;
-      text-align: right;
-    }
-
-    small {
-      color: var(--text-muted);
       font-variant-numeric: tabular-nums;
       text-align: right;
     }
