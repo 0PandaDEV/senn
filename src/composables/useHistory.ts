@@ -1,5 +1,5 @@
 import { Chart, formatValue } from "./useChart.js";
-import type { Line, Point, Unit } from "./useChart.js";
+import type { ChartOptions, Line, Point } from "./useChart.js";
 import { follow } from "./useFollow.js";
 import type { Follow } from "./useFollow.js";
 import { logRow } from "./useLogs.js";
@@ -10,13 +10,15 @@ import type { RangeExpr, Refresh } from "./useTimeRange.js";
 
 type Row = { _time: string; _msg: string; host: string; name: string; stack?: string; service?: string; source: string };
 type Series = { metric: Record<string, string>; values: [number, string][] };
+type Slice = { _time: string; class?: string; total: string };
 type Traffic = {
   from: number;
   to: number;
   step: number;
-  classes: Series[];
+  classes: Slice[];
   timing: Series[];
-  volume: Series[];
+  volume: Slice[];
+  hours: Slice[];
   totals: Record<string, string> | null;
   tops: { key: string; title: string; items: { value: string; hits: string }[] }[];
 };
@@ -24,6 +26,10 @@ type Traffic = {
 const PAGE = 500;
 const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600, 43200, 86400];
 const CLASSES: [string, string][] = [["1xx", "#c58ae0"], ["2xx", "#46c27f"], ["3xx", "#7aa7ff"], ["4xx", "#e3a857"], ["5xx", "#f0706d"]];
+
+const SHARES = ["#7aa7ff", "#46c27f", "#e3a857", "#d98fb4", "#6ccbd9", "#c58ae0", "#b5c46c", "#f0706d"];
+const TIMINGS: [string, string][] = [["p50", "#7aa7ff"], ["p75", "#46c27f"], ["p95", "#e3a857"], ["p99", "#c58ae0"], ["max", "#f0706d"]];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 const seconds = () => Date.now() / 1000;
 
@@ -53,6 +59,45 @@ function barList(title: string, items: { label: string; hits: number }[], total:
     )
     .join("");
   return `<section class="history-card"><header><h3>${escapeHtml(title)}</h3><span class="muted">Requests</span></header><ul class="history-bars">${rows}</ul></section>`;
+}
+
+const card = (title: string, note: string, body: string) =>
+  `<section class="history-card"><header><h3>${escapeHtml(title)}</h3><span class="muted">${note}</span></header>${body}</section>`;
+
+function statusColor(code: string, rank: number): string {
+  const base = CLASSES.find(([cls]) => cls[0] === code[0])?.[1] ?? "#8d8986";
+  return `color-mix(in srgb, ${base}, #000 ${Math.min(rank * 22, 66)}%)`;
+}
+
+function donut(title: string, items: { label: string; hits: number; color: string }[], total: number): string {
+  const rest = total - items.reduce((sum, i) => sum + i.hits, 0);
+  const all = rest > 0 ? [...items, { label: "Other", hits: rest, color: "#8d8986" }] : items;
+  let at = 0;
+  const stops = all.map((i) => `${i.color} ${at}% ${(at += total ? (i.hits / total) * 100 : 0)}%`).join(", ");
+  const rows = all
+    .map(
+      (i) =>
+        `<li><i style="background:${i.color}"></i><span>${escapeHtml(i.label)}</span><small class="num">${total ? Math.round((i.hits / total) * 100) : 0}%</small><b class="num">${formatValue(i.hits, "count")}</b></li>`,
+    )
+    .join("");
+  return card(title, "Requests", `<div class="history-donut"><div class="donut"><i style="background:conic-gradient(${stops || "var(--element-hover) 0 100%"})"></i><b class="num">${formatValue(total, "count")}</b></div><ul>${rows}</ul></div>`);
+}
+
+function heatmap(hours: Slice[]): string {
+  const grid = DAYS.map(() => new Array<number>(24).fill(0));
+  for (const h of hours) {
+    const date = new Date(h._time);
+    grid[(date.getDay() + 6) % 7]![date.getHours()]! += Number(h.total);
+  }
+  const max = Math.max(1, ...grid.flat());
+  const rows = grid
+    .map(
+      (row, day) =>
+        `<span>${DAYS[day]}</span>${row.map((n, hour) => `<i title="${DAYS[day]} ${String(hour).padStart(2, "0")}:00 · ${n} requests" style="--heat:${n ? 15 + (n / max) * 85 : 0}%"></i>`).join("")}`,
+    )
+    .join("");
+  const axis = [0, 6, 12, 18].map((h) => `<small>${String(h).padStart(2, "0")}:00</small>`).join("");
+  return card("Busiest hours", "Requests by weekday and hour", `<div class="history-heat">${rows}<span></span>${axis}</div>`);
 }
 
 function stamp(time: string): string {
@@ -222,27 +267,31 @@ function mount(root: HTMLElement) {
   let tops: HTMLElement;
   let map: HTMLElement;
   let countries: HTMLElement;
+  let busiest: HTMLElement;
 
-  const points = (series: Series | undefined, data: Traffic, scale: number, zero: boolean): Point[] => {
-    const found = new Map((series?.values ?? []).map(([t, v]) => [t, Number(v) * scale]));
-    if (!zero) return [...found].map(([t, v]) => [t, v, v, v]);
-    const list: Point[] = [];
-    for (let t = Math.ceil(data.from / data.step) * data.step; t < data.to; t += data.step) {
+  const points = (series: Series | undefined, scale: number): Point[] =>
+    (series?.values ?? []).map(([t, v]) => [t, Number(v) * scale, Number(v) * scale, Number(v) * scale]);
+
+  const slots = (list: Slice[], data: Traffic): Point[] => {
+    const found = new Map(list.map((s) => [Date.parse(s._time) / 1000, Number(s.total)]));
+    const out: Point[] = [];
+    for (let t = Math.floor(data.from / data.step) * data.step; t < data.to; t += data.step) {
       const v = found.get(t) ?? 0;
-      list.push([t, v, v, v]);
+      out.push([Math.max(t, data.from), v, v, v]);
     }
-    return list;
+    return out;
   };
 
   const buildTraffic = () => {
-    out.innerHTML = `<div class="history-stats"></div><div class="history-charts"></div><div class="history-geo"><div class="history-countries"></div><section class="history-card"><header><h3>Map</h3><a class="muted" href="https://db-ip.com" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a></header><div class="history-map"><div class="history-zoom"><button type="button" class="button" data-zoom-in aria-label="Zoom in">+</button><button type="button" class="button" data-zoom-out aria-label="Zoom out">−</button><button type="button" class="button" data-zoom-reset>Reset</button></div></div><p class="muted small"></p></section></div><div class="history-tops"></div>`;
+    out.innerHTML = `<div class="history-stats"></div><div class="history-charts"></div><div class="history-busy"></div><div class="history-geo"><div class="history-countries"></div><section class="history-card"><header><h3>Map</h3><a class="muted" href="https://db-ip.com" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a></header><div class="history-map"><div class="history-zoom"><button type="button" class="button" data-zoom-in aria-label="Zoom in">+</button><button type="button" class="button" data-zoom-out aria-label="Zoom out">−</button><button type="button" class="button" data-zoom-reset>Reset</button></div></div><p class="muted small"></p></section></div><div class="history-tops"></div>`;
     tiles = out.children[0] as HTMLElement;
     const grid = out.children[1] as HTMLElement;
     countries = out.querySelector<HTMLElement>(".history-countries")!;
     map = out.querySelector<HTMLElement>(".history-geo > section")!;
-    tops = out.children[3] as HTMLElement;
-    const add = (title: string, unit: Unit, lines: (data: Traffic) => Line[]) => {
-      const chart = new Chart(grid, { title, unit });
+    tops = out.querySelector<HTMLElement>(".history-tops")!;
+    busiest = out.querySelector<HTMLElement>(".history-busy")!;
+    const add = (options: ChartOptions, lines: (data: Traffic) => Line[]) => {
+      const chart = new Chart(grid, options);
       chart.onCursor = (t) => {
         for (const other of charts) if (other.chart !== chart) other.chart.setCursor(t);
       };
@@ -250,20 +299,20 @@ function mount(root: HTMLElement) {
       chart.onZoomOut = () => move(2, 0);
       charts.push({ chart, lines });
     };
-    add("Requests per second", "number", (data) =>
+    add({ title: "Requests", unit: "count", bars: true }, (data) =>
       CLASSES.flatMap(([cls, color]) => {
-        const series = data.classes.find((s) => s.metric.class === cls);
-        return series ? [{ id: cls, label: cls, color, points: points(series, data, 1 / data.step, true) }] : [];
+        const list = data.classes.filter((s) => s.class === cls);
+        return list.length ? [{ id: cls, label: cls, color, points: slots(list, data) }] : [];
       }),
     );
-    add("Response time (ms)", "number", (data) =>
-      data.timing.map((s) => {
-        const id = s.metric.__name__ ?? "";
-        return { id, label: id, color: id === "p95" ? "#e3a857" : "#7aa7ff", points: points(s, data, 1000, false) };
+    add({ title: "Response time (ms)", unit: "number", log: true, compact: true, over: "over" }, (data) =>
+      TIMINGS.flatMap(([id, color]) => {
+        const series = data.timing.find((s) => s.metric.__name__ === id);
+        return series ? [{ id, label: id, color, points: points(series, 1000) }] : [];
       }),
     );
-    add("Response traffic", "rate", (data) =>
-      data.volume.length ? [{ id: "bytes", label: "Sent", color: "#6ccbd9", points: points(data.volume[0], data, 1 / data.step, true) }] : [],
+    add({ title: "Sent", unit: "bytes", bars: true }, (data) =>
+      data.volume.length ? [{ id: "bytes", label: "Sent", color: "#6ccbd9", points: slots(data.volume, data) }] : [],
     );
   };
 
@@ -278,7 +327,7 @@ function mount(root: HTMLElement) {
   };
 
   const loadTraffic = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
-    const step = STEPS.find((s) => s >= (to - from) / 180) ?? 86400;
+    const step = STEPS.find((s) => s >= (to - from) / 90) ?? 86400;
     const data = await get<Traffic>("/api/logs/traffic", { ...params(from, to), step: String(step) }, signal);
     if (held(auto)) return;
     const totals = data.totals ?? {};
@@ -311,10 +360,21 @@ function mount(root: HTMLElement) {
         requests,
       );
     countries.innerHTML = list(data.tops.find((t) => t.key === "country")!, 12);
+    const share = (top: Traffic["tops"][number]) => {
+      const ranks: Record<string, number> = {};
+      const items = top.items.map((i, n) => {
+        const label = i.value;
+        const kind = label[0]!;
+        const color = top.key === "status" ? statusColor(label, (ranks[kind] = (ranks[kind] ?? -1) + 1)) : SHARES[n % SHARES.length]!;
+        return { label, hits: Number(i.hits), color };
+      });
+      return donut(top.title, items, requests);
+    };
     tops.innerHTML = data.tops
       .filter((top) => top.key !== "country" && top.items.length)
-      .map((top) => list(top, 10))
+      .map((top) => (["status", "method", "name"].includes(top.key) ? share(top) : list(top, 10)))
       .join("");
+    busiest.innerHTML = data.hours.length ? heatmap(data.hours) : "";
   };
 
   const fail = (e: Error) => {

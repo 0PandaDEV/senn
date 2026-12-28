@@ -232,21 +232,33 @@ async fn range(query: String, from: f64, to: f64, step: u64) -> Result<Value, St
 
 pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<Value, String> {
     let base = format!("{} kind:=http", filter.query());
-    let classes = range(
-        format!("{base} | stats by (class) count() hits"),
+    let classes = rows(
+        format!("{base} | stats by (_time:{step}s, class) count() total"),
         from,
-        to,
-        step,
+        format!("{to:.9}"),
+        None,
     );
     let timing = range(
         format!(
-            "{base} duration:* | stats quantile(0.5, duration) p50, quantile(0.95, duration) p95"
+            "{base} duration:* | stats quantile(0.5, duration) p50, quantile(0.75, duration) p75, quantile(0.95, duration) p95, quantile(0.99, duration) p99, max(duration) max"
         ),
         from,
         to,
         step,
     );
-    let volume = range(format!("{base} | stats sum(bytes) bytes"), from, to, step);
+    let volume = rows(
+        format!("{base} | stats by (_time:{step}s) sum(bytes) total"),
+        from,
+        format!("{to:.9}"),
+        None,
+    );
+    let hours = async {
+        if to - from < 2.0 * 86400.0 - 60.0 {
+            return Ok(Vec::new());
+        }
+        let query = format!("{base} | stats by (_time:1h) count() total");
+        rows(query, from, format!("{to:.9}"), None).await
+    };
     let totals = rows(
         format!(
             "{base} | stats count() requests, count() if (class:=\"4xx\") client_errors, count() if (class:=\"5xx\") server_errors, sum(bytes) bytes, quantile(0.95, duration) if (duration:*) p95, count_uniq(client) clients"
@@ -268,8 +280,8 @@ pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<V
             Ok::<_, String>(json!({ "key": field, "title": title, "items": items }))
         }
     }));
-    let (classes, timing, volume, totals, tops) =
-        futures::try_join!(classes, timing, volume, totals, tops)?;
+    let (classes, timing, volume, totals, tops, hours) =
+        futures::try_join!(classes, timing, volume, totals, tops, hours)?;
     Ok(json!({
         "from": from,
         "to": to,
@@ -279,6 +291,7 @@ pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<V
         "volume": volume,
         "totals": totals.first(),
         "tops": tops,
+        "hours": hours,
     }))
 }
 
