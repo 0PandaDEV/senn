@@ -167,8 +167,26 @@ function mount(root: HTMLElement) {
     more.addEventListener("click", () => void loadOlder());
   };
 
-  const loadSearch = async (from: number, to: number, signal: AbortSignal) => {
+  let pressed = false;
+  const release = () => (pressed = false);
+  root.addEventListener("pointerdown", () => (pressed = true), { signal: life.signal });
+  window.addEventListener("pointerup", release, { signal: life.signal });
+  window.addEventListener("pointercancel", release, { signal: life.signal });
+
+  const selecting = () => {
+    const selection = getSelection();
+    return pressed || (!!selection && !selection.isCollapsed && out.contains(selection.anchorNode));
+  };
+
+  const held = (auto: boolean) => {
+    if (!auto || !selecting()) return false;
+    stale = true;
+    return true;
+  };
+
+  const loadSearch = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
     const reply = await get<{ full: boolean; lines: Row[] }>("/api/logs/search", { ...params(from, to), limit: String(PAGE) }, signal);
+    if (held(auto)) return;
     body.replaceChildren(...reply.lines.map(line));
     oldest = "";
     edge.clear();
@@ -259,9 +277,10 @@ function mount(root: HTMLElement) {
     map.querySelector("p")!.textContent = total > known ? `${formatValue(total - known, "count")} requests from local or unknown addresses are not on the map` : "";
   };
 
-  const loadTraffic = async (from: number, to: number, signal: AbortSignal) => {
+  const loadTraffic = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
     const step = STEPS.find((s) => s >= (to - from) / 180) ?? 86400;
     const data = await get<Traffic>("/api/logs/traffic", { ...params(from, to), step: String(step) }, signal);
+    if (held(auto)) return;
     const totals = data.totals ?? {};
     const count = (key: string) => Number(totals[key] ?? 0);
     const p95 = Number(totals.p95);
@@ -303,7 +322,7 @@ function mount(root: HTMLElement) {
     error.hidden = false;
   };
 
-  const load = async () => {
+  const load = async (auto = false) => {
     abort?.abort();
     const current = new AbortController();
     abort = current;
@@ -314,7 +333,7 @@ function mount(root: HTMLElement) {
     try {
       await Promise.all([
         fillNames(from, to, current.signal),
-        traffic ? loadTraffic(from, to, current.signal) : loadSearch(from, to, current.signal),
+        traffic ? loadTraffic(from, to, current.signal, auto) : loadSearch(from, to, current.signal, auto),
       ]);
       error.hidden = true;
     } catch (e) {
@@ -389,9 +408,9 @@ function mount(root: HTMLElement) {
       stop();
       return;
     }
-    if (!following() || busy) return;
+    if (!following() || busy || selecting()) return;
     const age = seconds() - loadedAt;
-    if (refresh === "live" ? stale || age >= 30 : age >= Number(refresh)) void load();
+    if (refresh === "live" ? stale || age >= 30 : age >= Number(refresh)) void load(true);
   }, 500);
 }
 
