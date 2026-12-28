@@ -1,13 +1,9 @@
-import { escapeHtml } from "./useStream.js";
-
 type Host = {
   cpu: number;
   cores: number;
   load: [number, number, number];
   mem_total: number;
   mem_used: number;
-  swap_total: number;
-  swap_used: number;
   disk_total: number;
   disk_used: number;
   net_rx: number;
@@ -15,14 +11,6 @@ type Host = {
   io_read: number;
   io_write: number;
   uptime: number;
-  extra?: {
-    procs_total: number;
-    procs_running: number;
-    tcp_inuse: number;
-    io_busy: number;
-    temp?: number | null;
-    pressure_cpu?: number | null;
-  } | null;
 };
 
 function bytes(n: number): string {
@@ -54,19 +42,17 @@ function duration(secs: number): string {
 const pct = (used: number, total: number) => (total ? (used / total) * 100 : 0);
 const tone = (p: number) => (p >= 90 ? "bad" : p >= 70 ? "warn" : "ok");
 
-function set(card: Element, key: string, html: string, raw = false) {
+function set(card: Element, key: string, text: string) {
   for (const el of card.querySelectorAll<HTMLElement>(`[data-stat="${key}"]`)) {
-    if (raw) {
-      if (el.innerHTML !== html) el.innerHTML = html;
-    } else if (el.textContent !== html) el.textContent = html;
+    if (el.textContent !== text) el.textContent = text;
   }
 }
 
 function meter(card: Element, key: string, p: number) {
   const el = card.querySelector<HTMLElement>(`[data-meter="${key}"]`);
   if (!el) return;
-  el.style.width = `${Math.min(100, p).toFixed(1)}%`;
-  el.className = tone(p);
+  el.style.setProperty("--v", Math.min(100, p).toFixed(1));
+  el.className = `ring ${tone(p)}`;
 }
 
 function apply(card: Element, h: Host) {
@@ -82,20 +68,10 @@ function apply(card: Element, h: Host) {
   meter(card, "disk", disk);
   set(card, "disk-sub", `${bytes(h.disk_used)} / ${bytes(h.disk_total)}`);
   set(card, "uptime", duration(h.uptime));
-  set(card, "load", `${h.load[0].toFixed(2)} <small>${h.load[1].toFixed(2)} · ${h.load[2].toFixed(2)}</small>`, true);
-  set(card, "swap", `${escapeHtml(bytes(h.swap_used))} <small>of ${escapeHtml(bytes(h.swap_total))}</small>`, true);
   set(card, "rx", bits(h.net_rx));
   set(card, "tx", bits(h.net_tx));
   set(card, "read", `${bytes(h.io_read)}/s`);
   set(card, "write", `${bytes(h.io_write)}/s`);
-  const x = h.extra;
-  if (x) {
-    set(card, "procs", `${x.procs_total} <small>${x.procs_running} running</small>`, true);
-    set(card, "tcp", String(x.tcp_inuse));
-    set(card, "busy", `${x.io_busy.toFixed(0)}%`);
-    if (x.temp != null) set(card, "temp", `${x.temp.toFixed(0)} °C`);
-    if (x.pressure_cpu != null) set(card, "pressure", `${x.pressure_cpu.toFixed(1)}%`);
-  }
 }
 
 window.onLive((message) => {

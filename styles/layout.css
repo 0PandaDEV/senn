@@ -1,3 +1,9 @@
+@property --v {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+
 .shell {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
@@ -515,7 +521,7 @@
     }
 
     .host-label,
-    .meter-head span,
+    .meter-name,
     .io dt {
       font-size: var(--text-sm);
       text-transform: uppercase;
@@ -524,56 +530,57 @@
     }
 
     .meters {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-around;
       gap: var(--space-16);
     }
 
     .meter-tile {
-      display: grid;
-      gap: var(--space-8);
+      display: flex;
+      flex: 1 1 6rem;
+      flex-direction: column;
+      align-items: center;
+      gap: var(--space-4);
       min-width: 0;
-
-      .meter-head {
-        display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-
-        b {
-          font-variant-numeric: tabular-nums;
-        }
-      }
+      text-align: center;
 
       .meter-sub {
+        max-width: 100%;
         font-size: var(--text-sm);
         color: var(--text-muted);
-        white-space: nowrap;
-        overflow-x: clip;
-        text-overflow: ellipsis;
       }
     }
 
-    .meter {
-      display: block;
-      height: 6px;
-      border-radius: 3px;
-      background: var(--element-hover);
-      overflow: hidden;
+    .ring {
+      --tone: var(--ok);
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 5.5rem;
+      aspect-ratio: 1;
+      transition: --v 0.4s;
 
-      i {
-        display: block;
-        height: 100%;
-        border-radius: 3px;
-        background: var(--ok);
-        transition: width 0.4s;
+      &.warn {
+        --tone: var(--warn);
+      }
 
-        &.warn {
-          background: var(--warn);
-        }
+      &.bad {
+        --tone: var(--bad);
+      }
 
-        &.bad {
-          background: var(--bad);
-        }
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        corner-shape: round;
+        background: conic-gradient(var(--tone) calc(var(--v) * 1%), var(--element-hover) 0);
+        mask: radial-gradient(farthest-side, transparent calc(100% - 0.5rem), #000 calc(100% - 0.5rem + 1px));
+      }
+
+      b {
+        font-variant-numeric: tabular-nums;
       }
     }
 
