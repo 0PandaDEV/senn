@@ -20,8 +20,8 @@ async fn history(cx: &Cx, kind: &str) -> Result<impl View> {
     Ok(view! {
         if logs::enabled() {
             <section class="metrics history" data-history=(kind.to_string())>
-                <div class="metrics-bar">
-                    <div class="history-filters">
+                <div class="metrics-bar"></div>
+                <div class="history-filters">
                     <div>
                         <select data-select="" data-history-host="" aria-label="Host">
                             <option value="">"All hosts"</option>
@@ -45,7 +45,6 @@ async fn history(cx: &Cx, kind: &str) -> Result<impl View> {
                         </select>
                     </div>
                     <input type="search" class="history-text" data-history-text="" placeholder=(if kind == "search" { "Search logs" } else { "Search IP, path, country" }) aria-label="Search">
-                    </div>
                 </div>
                 if silent {
                     <p class="banner">"No host is sending logs. Turn it on under " <a href="/agents">"Agents"</a> ", Edit."</p>

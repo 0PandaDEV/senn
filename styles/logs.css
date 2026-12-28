@@ -220,10 +220,6 @@
 }
 
 .history {
-  .metrics-bar {
-    gap: var(--space-8);
-  }
-
   .history-filters,
   .history-stats,
   .history-charts,
@@ -232,10 +228,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-8);
-  }
-
-  .history-filters {
-    width: 100%;
   }
 
   .history-text {
@@ -368,14 +360,6 @@
   }
 
   @media (max-width: 860px) {
-    &.metrics .metrics-bar {
-      position: static;
-
-      &::before {
-        display: none;
-      }
-    }
-
     .tp-picker {
       flex: 1 1 100%;
     }
