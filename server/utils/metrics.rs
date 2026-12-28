@@ -611,6 +611,7 @@ async fn range(
             ("start", format!("{from}")),
             ("end", format!("{to}")),
             ("step", format!("{step}s")),
+            ("nocache", "1".to_string()),
             ("max_lookback", format!("{}s", step.max(2))),
         ])
         .send()
@@ -684,14 +685,15 @@ pub async fn query(q: Query) -> Result<Value, (u16, String)> {
     let (from, to) = (q.from, q.to);
     let raw = step <= 1;
     let limit = last_sample(&q.host).map_or(to, |last| to.min(last + step as f64 - 0.001));
+    let start = to - ((to - from) / step as f64).floor() * step as f64;
     let (avg, min, max) = if raw {
-        let rows = range(&url, expression(&q, step, Kind::Raw), from, to, step).await?;
+        let rows = range(&url, expression(&q, step, Kind::Raw), start, to, step).await?;
         (rows, None, None)
     } else {
         let (a, lo, hi) = futures::join!(
-            range(&url, expression(&q, step, Kind::Avg), from, to, step),
-            range(&url, expression(&q, step, Kind::Min), from, to, step),
-            range(&url, expression(&q, step, Kind::Max), from, to, step),
+            range(&url, expression(&q, step, Kind::Avg), start, to, step),
+            range(&url, expression(&q, step, Kind::Min), start, to, step),
+            range(&url, expression(&q, step, Kind::Max), start, to, step),
         );
         (a?, Some(index(lo?)), Some(index(hi?)))
     };
