@@ -1,6 +1,7 @@
-use std::{sync::LazyLock, time::Duration};
+use std::{cmp::Reverse, sync::LazyLock, time::Duration};
 
 use serde_json::{Map, Value, json};
+use tokio::sync::Semaphore;
 
 use crate::proto::LogLine;
 
@@ -8,10 +9,12 @@ use super::{access, config::config, geo};
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(35))
         .build()
         .expect("http client")
 });
+
+static QUERIES: Semaphore = Semaphore::const_new(2);
 
 pub const SEARCHABLE_AFTER: Duration = Duration::from_secs(1);
 
@@ -129,11 +132,9 @@ impl Filter {
                 .iter()
                 .map(|(key, value)| format!("{key}:={}", quote(value))),
         );
-        parts.extend(
-            self.text
-                .split_whitespace()
-                .map(|t| format!("~{}", quote(&pattern(t)))),
-        );
+        let mut words: Vec<&str> = self.text.split_whitespace().collect();
+        words.sort_by_key(|w| Reverse(w.len()));
+        parts.extend(words.iter().map(|w| format!("~{}", quote(&pattern(w)))));
         if parts.is_empty() {
             "*".into()
         } else {
@@ -143,6 +144,7 @@ impl Filter {
 }
 
 async fn post(path: &str, form: &[(&str, String)]) -> Result<String, String> {
+    let _slot = QUERIES.acquire().await.map_err(|e| e.to_string())?;
     let response = CLIENT
         .post(url(path)?)
         .form(form)
@@ -254,7 +256,8 @@ pub async fn traffic(
 ) -> Result<Value, String> {
     let mut base = format!("{} kind:=http", filter.query());
     if let Some(agent) = &filter.agent {
-        base = format!("{base} {} | filter agent:={}", agents(), quote(agent));
+        let agent = quote(agent);
+        base = format!("{base} *{agent}* {} | filter agent:={agent}", agents());
     }
     let classes = rows(
         format!("{base} | stats by (_time:{step}s, class) count() total"),
