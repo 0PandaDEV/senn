@@ -5,6 +5,7 @@ const LINGER = 900;
 type Rail = { bar: HTMLElement; axis: "x" | "y" };
 
 const rails = new WeakMap<HTMLElement, Rail[]>();
+const owners = new WeakMap<Node, HTMLElement>();
 const hovered = new WeakSet<Element>();
 const timers = new WeakMap<HTMLElement, number>();
 const dirty = new Set<HTMLElement>();
@@ -77,6 +78,10 @@ function watch(el: HTMLElement, target: HTMLElement) {
 function measure(el: HTMLElement) {
   const found = rails.get(el);
   if (!found) return;
+  if (!el.hasAttribute("data-fade")) {
+    el.setAttribute("data-fade", "");
+    el.style.setProperty("anchor-name", found[0].bar.style.getPropertyValue("position-anchor"));
+  }
   for (const rail of found) {
     if (rail.bar.parentElement !== el.parentElement) el.after(rail.bar);
     place(el, rail);
@@ -106,7 +111,7 @@ const sizer = new ResizeObserver((entries) => {
 });
 
 function rail(el: HTMLElement, axis: Rail["axis"], name: string): Rail {
-  const bar = document.createElement("div");
+  const bar = document.createElement("scroll-rail");
   bar.className = "scroll-rail";
   bar.dataset.axis = axis;
   bar.dataset.client = "";
@@ -115,6 +120,7 @@ function rail(el: HTMLElement, axis: Rail["axis"], name: string): Rail {
   bar.append(grip);
   bar.style.setProperty("position-anchor", name);
   const made: Rail = { bar, axis };
+  owners.set(bar, el);
   watch(el, grip);
   grip.addEventListener("pointerdown", (event) => {
     event.preventDefault();
@@ -173,13 +179,17 @@ function drop(node: Node) {
 new MutationObserver((mutations) => {
   for (const m of mutations) {
     for (const node of m.addedNodes) scan(node);
-    for (const node of m.removedNodes) drop(node);
+    for (const node of m.removedNodes) {
+      drop(node);
+      const owner = owners.get(node);
+      if (owner?.isConnected && !node.isConnected) mark(owner);
+    }
     const target = m.target instanceof Element ? m.target : m.target.parentElement;
     const owner = target?.closest<HTMLElement>(`${SELECTOR}, .editor-view`);
     const el = owner?.matches(".editor-view") ? owner.querySelector<HTMLElement>(".editor-input") : owner;
     if (el && rails.has(el)) mark(el);
   }
-}).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden"] });
+}).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "hidden", "data-fade"] });
 
 document.addEventListener(
   "scroll",
