@@ -62,7 +62,7 @@
       gap: var(--space-4);
       overflow-y: auto;
       flex: 1;
-      padding: var(--space-8);
+      padding: var(--space-16);
 
       > * {
         flex: none;

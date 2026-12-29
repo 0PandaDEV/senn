@@ -152,6 +152,7 @@ export function suggest(text: string, caret: number, vars: string[]): { from: nu
 
 export class Completer {
   private menu: HTMLElement;
+  private list: HTMLElement;
   private items: Item[] = [];
   private active = 0;
   private from = 0;
@@ -167,6 +168,9 @@ export class Completer {
     this.menu = document.createElement("div");
     this.menu.className = "complete";
     this.menu.hidden = true;
+    this.list = document.createElement("div");
+    this.list.className = "complete-list";
+    this.menu.append(this.list);
     host.append(this.menu);
     this.menu.addEventListener("mousedown", (event) => {
       event.preventDefault();
@@ -231,7 +235,7 @@ export class Completer {
   }
 
   private render() {
-    this.menu.innerHTML = this.items
+    this.list.innerHTML = this.items
       .map((item, i) => `<div class="complete-item${i === this.active ? " active" : ""}" data-i="${i}"><span>${escapeHtml(item.label)}</span>${item.detail ? `<small>${escapeHtml(item.detail)}</small>` : ""}</div>`)
       .join("");
     this.menu.hidden = false;

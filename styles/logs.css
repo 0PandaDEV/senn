@@ -40,8 +40,8 @@
   .logs-body {
     flex: 1;
     overflow: auto;
-    padding: var(--space-8);
-    padding-bottom: calc(var(--space-8) + var(--fit-pad, 0px));
+    padding: var(--space-16);
+    padding-bottom: calc(var(--space-16) + var(--fit-pad, 0px));
     font-size: var(--text-sm);
     line-height: 1.55;
     outline: none;
@@ -184,7 +184,6 @@
   }
 
   .logs .logs-body {
-    padding: var(--space-8) var(--space-16);
 
     .log {
       flex-wrap: wrap;

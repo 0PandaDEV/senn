@@ -655,7 +655,8 @@ input[type="checkbox"] {
   color: var(--text);
   border: 1px solid var(--border-hover);
   border-radius: calc(6px * var(--k));
-  padding: var(--space-32);
+  padding: 0;
+  overflow: hidden;
   box-shadow: 0 20px 60px #000a;
 
   &::backdrop {
@@ -668,8 +669,18 @@ input[type="checkbox"] {
   }
 
   &[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .dialog-body {
+    --fade: var(--space-32);
     display: grid;
+    align-content: start;
     gap: var(--space-16);
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-32);
   }
 
   h2 {
@@ -816,11 +827,13 @@ pre.code {
 }
 
 .tabbar {
+  --fade-x: var(--space-16);
   position: relative;
+  left: calc(-1 * var(--fade-x));
   display: flex;
   gap: var(--space-8);
   min-width: 0;
-  max-width: 100%;
+  width: calc(100% + 2 * var(--fade-x));
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
@@ -1401,14 +1414,13 @@ select[data-select]:not([data-enhanced]) {
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
     min-width: 100%;
     max-width: min(360px, calc(100vw - 2 * var(--space-16)));
     max-height: 20rem;
-    padding: var(--space-4);
+    padding: var(--space-8) 0 0;
     background: var(--element);
     border: 1px solid var(--border-hover);
-    border-radius: calc(6px * var(--k) + var(--space-4) + 1px);
+    border-radius: calc(6px * var(--k) + var(--space-8) + 1px);
     box-shadow: 0 12px 32px #000a;
     font-size: var(--text-md);
     font-weight: 400;
@@ -1418,6 +1430,8 @@ select[data-select]:not([data-enhanced]) {
 
   .select-search {
     flex: none;
+    align-self: center;
+    width: calc(100% - 2 * var(--space-8));
 
     @media (pointer: coarse) {
       font-size: 1rem;
@@ -1431,6 +1445,7 @@ select[data-select]:not([data-enhanced]) {
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
+    padding: var(--space-8);
 
     > [hidden] {
       display: none;
@@ -1492,20 +1507,39 @@ select[data-select]:not([data-enhanced]) {
   }
 
   .log-picker {
-    display: grid;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
     gap: var(--space-4);
     max-height: var(--fit-h, 70vh);
-    overflow-y: auto;
-    padding: var(--space-4);
-    padding-bottom: calc(var(--space-4) + var(--fit-pad, 0px));
+    overflow: hidden;
     background: var(--element);
     border: 1px solid var(--border);
-    border-radius: calc(6px * var(--k) + var(--space-4) + 1px);
+    border-radius: calc(6px * var(--k) + var(--space-8) + 1px);
+
+    .log-list {
+      --fade: var(--space-8);
+      display: grid;
+      flex: 1;
+      align-content: start;
+      gap: var(--space-4);
+      min-height: 0;
+      overflow-y: auto;
+      padding: var(--space-8);
+      padding-bottom: calc(var(--space-8) + var(--fit-pad, 0px));
+      scroll-padding-block: var(--fade);
+      mask-image: linear-gradient(transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+    }
 
     @media (max-width: 860px) {
       max-height: none;
       overflow: visible;
+      padding: var(--space-4);
+
+      .log-list {
+        overflow: visible;
+        padding: 0;
+        mask-image: none;
+      }
 
       &:not(.open) .log-group {
         display: none;

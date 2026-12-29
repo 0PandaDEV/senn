@@ -13,7 +13,7 @@ interface Box {
 }
 
 const specs: Spec[] = [
-  { container: ".sidebar", item: ".nav a.active", name: "indicator", underline: false },
+  { container: ".sidebar-main", item: ".nav a.active", name: "indicator", underline: false },
   { container: ".tabs", item: "a.active", name: "indicator", underline: true },
   { container: ".tabbar", item: "button.active", name: "indicator", underline: false },
 ];

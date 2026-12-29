@@ -117,7 +117,7 @@ export class Editor {
     this.el = document.createElement("div");
     this.el.className = "editor";
     this.el.innerHTML = `<div class="editor-gutter"><div class="editor-lines"></div></div>
-      <div class="editor-body"><pre class="editor-highlight" aria-hidden="true"></pre><textarea class="editor-input" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off"></textarea></div>`;
+      <div class="editor-body"><div class="editor-view"><pre class="editor-highlight" aria-hidden="true"></pre><textarea class="editor-input" spellcheck="false" wrap="off" autocapitalize="off" autocomplete="off"></textarea></div></div>`;
     this.input = this.el.querySelector("textarea")!;
     this.highlight = this.el.querySelector(".editor-highlight")!;
     this.gutter = this.el.querySelector(".editor-lines")!;

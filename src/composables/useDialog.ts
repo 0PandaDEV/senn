@@ -44,7 +44,10 @@ function prompt(title: string, message: string | undefined, confirm: string, inp
   ok.textContent = confirm;
   actions.append(cancel, ok);
   form.append(actions);
-  dialog.append(form);
+  const body = document.createElement("div");
+  body.className = "dialog-body";
+  body.append(form);
+  dialog.append(body);
   document.body.append(dialog);
   dialog.showModal();
   (input ?? ok).focus();

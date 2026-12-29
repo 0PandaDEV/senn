@@ -138,22 +138,24 @@ pub async fn host(cx: &Cx) -> Result<impl View> {
                     }
                     </div>
                     <dialog id="new-stack" class="dialog wide">
-                        <form data-stack-create=(id.clone())>
-                            <h2>"New stack"</h2>
-                            <p class="muted small">"Saved to " <code data-path-preview=(format!("{}/", host.stacks_dir()))>(format!("{}/…/docker-compose.yml", host.stacks_dir()))</code></p>
-                            <label class="field">
-                                <span>"Name"</span>
-                                <input name="name" placeholder="my-app" required=(true)>
-                            </label>
-                            <label class="field">
-                                <span>"docker-compose.yml"</span>
-                                <textarea name="compose" rows="12" spellcheck="false" required=(true)>"services:\n  app:\n    image: nginx:alpine\n    ports:\n      - \"8080:80\"\n    restart: unless-stopped\n"</textarea>
-                            </label>
-                            <div class="dialog-actions">
-                                <button type="button" class="button" data-close="">"Cancel"</button>
-                                <button type="submit" class="button primary">"Create"</button>
-                            </div>
-                        </form>
+                        <div class="dialog-body">
+                            <form data-stack-create=(id.clone())>
+                                <h2>"New stack"</h2>
+                                <p class="muted small">"Saved to " <code data-path-preview=(format!("{}/", host.stacks_dir()))>(format!("{}/…/docker-compose.yml", host.stacks_dir()))</code></p>
+                                <label class="field">
+                                    <span>"Name"</span>
+                                    <input name="name" placeholder="my-app" required=(true)>
+                                </label>
+                                <label class="field">
+                                    <span>"docker-compose.yml"</span>
+                                    <textarea name="compose" rows="12" spellcheck="false" required=(true)>"services:\n  app:\n    image: nginx:alpine\n    ports:\n      - \"8080:80\"\n    restart: unless-stopped\n"</textarea>
+                                </label>
+                                <div class="dialog-actions">
+                                    <button type="button" class="button" data-close="">"Cancel"</button>
+                                    <button type="submit" class="button primary">"Create"</button>
+                                </div>
+                            </form>
+                        </div>
                     </dialog>
                 }
             </div>

@@ -154,98 +154,104 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                 </div>
 
                 <dialog id="add-agent" class="dialog">
-                    <form data-agent-create="">
-                        <h2>"Add agent"</h2>
-                        <label class="field">
-                            <span>"Name"</span>
-                            <input name="name" placeholder="my-server" required=(true)>
-                        </label>
-                        <div class="dialog-actions">
-                            <button type="button" class="button" data-close="">"Cancel"</button>
-                            <button type="submit" class="button primary">"Create"</button>
-                        </div>
-                    </form>
+                    <div class="dialog-body">
+                        <form data-agent-create="">
+                            <h2>"Add agent"</h2>
+                            <label class="field">
+                                <span>"Name"</span>
+                                <input name="name" placeholder="my-server" required=(true)>
+                            </label>
+                            <div class="dialog-actions">
+                                <button type="button" class="button" data-close="">"Cancel"</button>
+                                <button type="submit" class="button primary">"Create"</button>
+                            </div>
+                        </form>
+                    </div>
                 </dialog>
 
                 <dialog id="edit-agent" class="dialog">
-                    <form data-agent-edit="">
-                        <h2>"Agent settings"</h2>
-                        <input type="hidden" name="id">
-                        <label class="field">
-                            <span>"Name"</span>
-                            <input name="name" required=(true)>
-                        </label>
-                        <label class="field">
-                            <span>"Address for port links " <small>"optional, host name or IP your browser can reach"</small></span>
-                            <input name="address" placeholder="detected automatically" autocomplete="off">
-                        </label>
-                        <div class="dialog-section">
-                            <h3>"Agent"</h3>
-                            <p>"The senn-agent binary on this host."</p>
-                        </div>
-                        <label class="field">
-                            <span>"Version"</span>
-                            <select name="channel" data-select="">
-                                <option value="stable">"Latest release"</option>
-                                <option value="nightly">"Latest nightly"</option>
-                                for r in releases.iter().filter(|r| r.tag != "nightly").take(40) {
-                                    <option value=(r.tag.clone())>(format!("Pin to {}", r.tag))</option>
-                                }
-                            </select>
-                        </label>
-                        <label class="field">
-                            <span>"Install agent updates"</span>
-                            <select name="selfUpdate" data-select="">
-                                <option value="on">"Automatically"</option>
-                                <option value="off">"Manually, with the Update button"</option>
-                            </select>
-                        </label>
-                        <label class="field">
-                            <span>"Agent update schedule " <small>"cron, server time"</small></span>
-                            <input name="selfUpdateCron" data-cron="" placeholder="0 4 * * *" autocomplete="off" spellcheck="false" required=(true)>
-                        </label>
-                        <div class="dialog-section">
-                            <h3>"Containers"</h3>
-                            <p>"Image updates for the stacks on this host. Single stacks and services can override this."</p>
-                        </div>
-                        <label class="field">
-                            <span>"When a newer image is found"</span>
-                            <select name="defaultPolicy" data-select="">
-                                <option value="notify">"Notify only"</option>
-                                <option value="auto">"Pull and recreate automatically"</option>
-                                <option value="off">"Ignore (no checks, no notifications)"</option>
-                            </select>
-                        </label>
-                        <label class="field">
-                            <span>"Image check schedule " <small>"cron, host time"</small></span>
-                            <input name="updateCron" data-cron="" placeholder="0 */6 * * *" autocomplete="off" spellcheck="false" required=(true)>
-                        </label>
-                        if logs::enabled() {
+                    <div class="dialog-body">
+                        <form data-agent-edit="">
+                            <h2>"Agent settings"</h2>
+                            <input type="hidden" name="id">
+                            <label class="field">
+                                <span>"Name"</span>
+                                <input name="name" required=(true)>
+                            </label>
+                            <label class="field">
+                                <span>"Address for port links " <small>"optional, host name or IP your browser can reach"</small></span>
+                                <input name="address" placeholder="detected automatically" autocomplete="off">
+                            </label>
                             <div class="dialog-section">
-                                <h3>"Logs"</h3>
-                                <p>"Stored logs can contain secrets, anyone signed in to the panel can read them."</p>
+                                <h3>"Agent"</h3>
+                                <p>"The senn-agent binary on this host."</p>
                             </div>
                             <label class="field">
-                                <span>"Container and host logs"</span>
-                                <select name="collectLogs" data-select="">
-                                    <option value="on">"Send to this panel"</option>
-                                    <option value="off">"Keep on the host"</option>
+                                <span>"Version"</span>
+                                <select name="channel" data-select="">
+                                    <option value="stable">"Latest release"</option>
+                                    <option value="nightly">"Latest nightly"</option>
+                                    for r in releases.iter().filter(|r| r.tag != "nightly").take(40) {
+                                        <option value=(r.tag.clone())>(format!("Pin to {}", r.tag))</option>
+                                    }
                                 </select>
                             </label>
-                        }
-                        <div class="dialog-actions">
-                            <button type="submit" class="button primary">"Done"</button>
-                        </div>
-                    </form>
+                            <label class="field">
+                                <span>"Install agent updates"</span>
+                                <select name="selfUpdate" data-select="">
+                                    <option value="on">"Automatically"</option>
+                                    <option value="off">"Manually, with the Update button"</option>
+                                </select>
+                            </label>
+                            <label class="field">
+                                <span>"Agent update schedule " <small>"cron, server time"</small></span>
+                                <input name="selfUpdateCron" data-cron="" placeholder="0 4 * * *" autocomplete="off" spellcheck="false" required=(true)>
+                            </label>
+                            <div class="dialog-section">
+                                <h3>"Containers"</h3>
+                                <p>"Image updates for the stacks on this host. Single stacks and services can override this."</p>
+                            </div>
+                            <label class="field">
+                                <span>"When a newer image is found"</span>
+                                <select name="defaultPolicy" data-select="">
+                                    <option value="notify">"Notify only"</option>
+                                    <option value="auto">"Pull and recreate automatically"</option>
+                                    <option value="off">"Ignore (no checks, no notifications)"</option>
+                                </select>
+                            </label>
+                            <label class="field">
+                                <span>"Image check schedule " <small>"cron, host time"</small></span>
+                                <input name="updateCron" data-cron="" placeholder="0 */6 * * *" autocomplete="off" spellcheck="false" required=(true)>
+                            </label>
+                            if logs::enabled() {
+                                <div class="dialog-section">
+                                    <h3>"Logs"</h3>
+                                    <p>"Stored logs can contain secrets, anyone signed in to the panel can read them."</p>
+                                </div>
+                                <label class="field">
+                                    <span>"Container and host logs"</span>
+                                    <select name="collectLogs" data-select="">
+                                        <option value="on">"Send to this panel"</option>
+                                        <option value="off">"Keep on the host"</option>
+                                    </select>
+                                </label>
+                            }
+                            <div class="dialog-actions">
+                                <button type="submit" class="button primary">"Done"</button>
+                            </div>
+                        </form>
+                    </div>
                 </dialog>
 
                 <dialog id="install-agent" class="dialog wide">
-                    <h2>"Install the agent"</h2>
-                    <p class="muted">"Run this on the host. The token is shown once."</p>
-                    <pre class="code" id="install-cmd"></pre>
-                    <div class="dialog-actions">
-                        <button type="button" class="button" data-copy="#install-cmd">"Copy"</button>
-                        <button type="button" class="button primary" data-close="" data-reload="">"Done"</button>
+                    <div class="dialog-body">
+                        <h2>"Install the agent"</h2>
+                        <p class="muted">"Run this on the host. The token is shown once."</p>
+                        <pre class="code" id="install-cmd"></pre>
+                        <div class="dialog-actions">
+                            <button type="button" class="button" data-copy="#install-cmd">"Copy"</button>
+                            <button type="button" class="button primary" data-close="" data-reload="">"Done"</button>
+                        </div>
                     </div>
                 </dialog>
             </div>

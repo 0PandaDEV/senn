@@ -34,7 +34,17 @@
 
   .editor-body {
     position: relative;
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .editor-view {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
     overflow: hidden;
   }
 
@@ -83,18 +93,26 @@
   .complete {
     position: absolute;
     z-index: 5;
-    display: grid;
-    gap: var(--space-4);
+    display: flex;
+    flex-direction: column;
     min-width: 200px;
     max-width: 320px;
     max-height: 240px;
-    overflow-y: auto;
-    padding: var(--space-4);
+    overflow: hidden;
     background: var(--element);
     border: 1px solid var(--border-hover);
-    border-radius: calc(6px * var(--k) + var(--space-4) + 1px);
+    border-radius: calc(6px * var(--k) + var(--space-8) + 1px);
     box-shadow: 0 12px 32px #000a;
     font-size: var(--text-sm);
+  }
+
+  .complete-list {
+    display: grid;
+    align-content: start;
+    gap: var(--space-4);
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-8);
   }
 
   .complete-item {

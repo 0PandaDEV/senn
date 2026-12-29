@@ -66,23 +66,25 @@ pub async fn logs(cx: &Cx) -> Result<impl View> {
                             <span class="muted" data-log-count="">(format!("{} selected", selected.len()))</span>
                             icon(name: Icon::Chevron)
                         </button>
-                        if all.is_empty() {
-                            <p class="muted small">"No containers on this host."</p>
-                        }
-                        for (group, list) in groups {
-                            <div class="log-group">
-                                <button type="button" class="log-group-head" data-log-group="">
-                                    (if group.is_empty() { "Other containers".to_string() } else { group.clone() })
-                                </button>
-                                for c in list {
-                                    <label class="log-item">
-                                        <input type="checkbox" value=(c.id.clone()) checked=(selected.contains(&c.id))>
-                                        <span class="log-item-name">(c.service.clone().unwrap_or_else(|| c.name.clone()))</span>
-                                        state_pill(state: &c.state, health: c.health.as_deref())
-                                    </label>
-                                }
-                            </div>
-                        }
+                        <div class="log-list">
+                            if all.is_empty() {
+                                <p class="muted small">"No containers on this host."</p>
+                            }
+                            for (group, list) in groups {
+                                <div class="log-group">
+                                    <button type="button" class="log-group-head" data-log-group="">
+                                        (if group.is_empty() { "Other containers".to_string() } else { group.clone() })
+                                    </button>
+                                    for c in list {
+                                        <label class="log-item">
+                                            <input type="checkbox" value=(c.id.clone()) checked=(selected.contains(&c.id))>
+                                            <span class="log-item-name">(c.service.clone().unwrap_or_else(|| c.name.clone()))</span>
+                                            state_pill(state: &c.state, health: c.health.as_deref())
+                                        </label>
+                                    }
+                                </div>
+                            }
+                        </div>
                     </aside>
                     <div class="log-view" data-log-view="">
                         if let Some(u) = url {
