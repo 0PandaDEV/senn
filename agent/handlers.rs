@@ -1,11 +1,11 @@
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 
-use bollard::Docker;
+use bollard::{Docker, query_parameters::InspectImageOptions};
 use futures::{
     StreamExt,
     stream::{self, BoxStream, SelectAll},
@@ -19,7 +19,7 @@ use crate::{
         AgentConfig, ContainerInfo, FromAgent, HostState, Op, ResourceKind, StackAction, StackInfo,
     },
     resources,
-    updates::Updates,
+    updates::{self, Updates},
 };
 
 pub struct Ctx {
@@ -162,7 +162,13 @@ pub async fn run_stack(
     let _guard = ctx
         .lock(stack)
         .ok_or_else(|| format!("another operation on {stack} is still running"))?;
-    for args in compose::steps(action, service) {
+    let pull = match action {
+        StackAction::Pull | StackAction::Update => {
+            registry_services(ctx, &dir, service, &mut line).await?
+        }
+        _ => Vec::new(),
+    };
+    for args in compose::steps(action, service, &pull) {
         compose::run(&ctx.docker_bin, &dir, &args, &mut line).await?;
     }
     if action == StackAction::Delete {
@@ -184,6 +190,32 @@ pub async fn run_stack(
             .await;
     }
     Ok(())
+}
+
+async fn registry_services(
+    ctx: &Ctx,
+    dir: &Path,
+    service: Option<&str>,
+    line: &mut impl FnMut(String),
+) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for (name, image) in compose::images(&ctx.docker_bin, dir).await? {
+        let Some(image) = image else { continue };
+        if service.is_some_and(|s| s != name) {
+            continue;
+        }
+        match ctx
+            .docker
+            .inspect_image(&image, None::<InspectImageOptions>)
+            .await
+        {
+            Ok(inspect) if updates::is_local(&inspect) => {
+                line(format!("{name}: {image} is a local image, not pulling"));
+            }
+            _ => out.push(name),
+        }
+    }
+    Ok(out)
 }
 
 pub async fn check_updates(ctx: &Ctx, progress: impl FnMut(String)) -> Result<(), String> {

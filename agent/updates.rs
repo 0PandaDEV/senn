@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 
-use bollard::{Docker, query_parameters::InspectImageOptions};
+use bollard::{Docker, models::ImageInspect, query_parameters::InspectImageOptions};
 use futures::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +166,15 @@ impl Updates {
     }
 }
 
+pub fn is_local(image: &ImageInspect) -> bool {
+    if image.repo_digests.as_ref().is_none_or(Vec::is_empty) {
+        return true;
+    }
+    image.identity.as_ref().is_some_and(|i| {
+        i.build.as_ref().is_some_and(|b| !b.is_empty()) && i.pull.as_ref().is_none_or(Vec::is_empty)
+    })
+}
+
 async fn check_image(
     client: &reqwest::Client,
     docker: &Docker,
@@ -188,6 +197,10 @@ async fn check_image(
     let mut local_sets: Vec<Vec<String>> = Vec::new();
     for id in ids.iter().collect::<std::collections::BTreeSet<_>>() {
         if let Ok(inspect) = docker.inspect_image(id, None::<InspectImageOptions>).await {
+            if is_local(&inspect) {
+                local_sets.push(Vec::new());
+                continue;
+            }
             let digests: Vec<String> = inspect
                 .repo_digests
                 .unwrap_or_default()

@@ -99,6 +99,25 @@ async fn services(bin: &str, dir: &Path) -> (Vec<String>, Option<String>) {
     }
 }
 
+pub async fn images(bin: &str, dir: &Path) -> Result<Vec<(String, Option<String>)>, String> {
+    let mut cmd = base_command(bin, dir);
+    cmd.args(["config", "--format", "json"]).kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(15), cmd.output())
+        .await
+        .map_err(|_| "compose config timed out".to_string())?
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(last_line(&String::from_utf8_lossy(&out.stderr)));
+    }
+    let config: serde_json::Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
+    let services = config["services"].as_object().ok_or("no services")?;
+    Ok(services
+        .iter()
+        .map(|(name, s)| (name.clone(), s["image"].as_str().map(String::from)))
+        .collect())
+}
+
 fn last_line(text: &str) -> String {
     text.lines()
         .rev()
@@ -188,7 +207,7 @@ pub async fn validate(bin: &str, dir: &Path, content: &str) -> Result<(), String
     }
 }
 
-pub fn steps(action: StackAction, service: Option<&str>) -> Vec<Vec<String>> {
+pub fn steps(action: StackAction, service: Option<&str>, pull: &[String]) -> Vec<Vec<String>> {
     let svc = |mut args: Vec<String>| {
         if let Some(s) = service {
             args.push(s.to_string());
@@ -202,17 +221,28 @@ pub fn steps(action: StackAction, service: Option<&str>) -> Vec<Vec<String>> {
         StackAction::Start => vec![svc(v(&["start"]))],
         StackAction::Stop => vec![svc(v(&["stop"]))],
         StackAction::Restart => vec![svc(v(&["restart"]))],
-        StackAction::Pull => vec![svc(v(&["pull"]))],
+        StackAction::Pull => pull_step(pull),
         StackAction::Update => {
-            let mut args = v(&["up", "-d", "--force-recreate", "--pull", "always"]);
+            let mut args = v(&["up", "-d", "--force-recreate"]);
             if let Some(s) = service {
                 args.push("--no-deps".into());
                 args.push(s.to_string());
             }
-            vec![args]
+            let mut out = pull_step(pull);
+            out.push(args);
+            out
         }
         StackAction::Delete => vec![v(&["down", "--remove-orphans"])],
     }
+}
+
+fn pull_step(services: &[String]) -> Vec<Vec<String>> {
+    if services.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec!["pull".to_string()];
+    args.extend_from_slice(services);
+    vec![args]
 }
 
 pub async fn run(
