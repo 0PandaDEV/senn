@@ -329,13 +329,6 @@ const REATTACH: Duration = Duration::from_secs(2);
 
 type LogSource = BoxStream<'static, (String, String, Option<Result<String, String>>)>;
 
-pub fn stable_name(name: &str) -> &str {
-    match name.split_once('_') {
-        Some((id, rest)) if id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()) => rest,
-        _ => name,
-    }
-}
-
 fn stamp(line: &str) -> Option<&str> {
     line.split(' ')
         .next()
@@ -350,7 +343,7 @@ fn log_source(
     follow: bool,
     since: Option<i32>,
 ) -> LogSource {
-    let name = stable_name(&c.name).to_string();
+    let name = crate::proto::stable_name(&c.name).to_string();
     docker::logs(docker, &c.id, tail, follow, since)
         .map(Some)
         .chain(stream::once(async { None }))
@@ -382,11 +375,11 @@ async fn logs(
     let names: HashSet<String> = list
         .iter()
         .filter(|c| picked.iter().any(|p| *p == c.id || *p == c.name))
-        .map(|c| stable_name(&c.name).to_string())
+        .map(|c| crate::proto::stable_name(&c.name).to_string())
         .collect();
     let wanted = |c: &ContainerInfo| match &by_stack {
         Some(s) => c.stack.as_deref() == Some(s),
-        None => names.contains(stable_name(&c.name)),
+        None => names.contains(crate::proto::stable_name(&c.name)),
     };
     let label = |c: &ContainerInfo| match (&c.stack, &c.service) {
         _ if !prefix => String::new(),
@@ -398,7 +391,7 @@ async fn logs(
     let mut merged = SelectAll::new();
     let mut live = HashSet::new();
     for c in list.iter().filter(|c| wanted(c)) {
-        live.insert(stable_name(&c.name).to_string());
+        live.insert(crate::proto::stable_name(&c.name).to_string());
         merged.push(log_source(&ctx.docker, c, label(c), tail, follow, None));
     }
     if live.is_empty() {
@@ -443,7 +436,7 @@ async fn logs(
                     continue;
                 };
                 for c in list.iter().filter(|c| wanted(c)) {
-                    let name = stable_name(&c.name).to_string();
+                    let name = crate::proto::stable_name(&c.name).to_string();
                     if !live.insert(name.clone()) {
                         continue;
                     }

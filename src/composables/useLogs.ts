@@ -1,5 +1,5 @@
 import { follow as tail } from "./useFollow.js";
-import { escapeHtml, stripAnsi } from "./useStream.js";
+import { apiError, escapeHtml, stripAnsi } from "./useStream.js";
 import { formatAbs } from "./useTimeRange.js";
 
 const MAX_LINES = 5000;
@@ -127,6 +127,9 @@ export function logRow(stamp: string, label: string, text: string): HTMLElement 
   return row;
 }
 
+const exact = (at: string) => at.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => `.${fraction.padEnd(9, "0")}Z`);
+
+type Stored = { full: boolean; lines: { _time: string; _msg: string }[] };
 type Viewer = { stop(): void; el: HTMLElement };
 const viewers = new Set<Viewer>();
 
@@ -134,6 +137,7 @@ function mount(el: HTMLElement) {
   el.dataset.bound = "1";
   const url = el.dataset.logs!;
   const multi = el.hasAttribute("data-multi");
+  const store = el.dataset.store;
   el.classList.add("logs");
   el.innerHTML = `
     <div class="logs-bar">
@@ -156,6 +160,21 @@ function mount(el: HTMLElement) {
   let source: EventSource;
   let retry = 0;
   let stale = false;
+  let seen = "";
+  let fed = false;
+  let drained = false;
+  const make = (at: string, label: string, text: string) => {
+    if (label && label.length > widest && widest < 20) {
+      widest = Math.min(20, label.length);
+      body.style.setProperty("--src-w", `${widest}ch`);
+    }
+    const row = logRow(at && localTime(at), label, text.replaceAll("\r", ""));
+    row.dataset.at = exact(at);
+    row.dataset.from = label;
+    const needle = filter.value.trim().toLowerCase();
+    if (needle && !row.textContent!.toLowerCase().includes(needle)) row.hidden = true;
+    return row;
+  };
   const build = (data: string) => {
     let text = stripAnsi(data);
     let label = "";
@@ -167,66 +186,124 @@ function mount(el: HTMLElement) {
       }
     }
     let at = "";
-    let stamp = "";
     const space = text.indexOf(" ");
     if (space > 20 && /^\d{4}-\d\d-\d\dT/.test(text)) {
       at = text.slice(0, space);
-      stamp = localTime(at);
       text = text.slice(space + 1);
     }
-    if (label && label.length > widest && widest < 20) {
-      widest = Math.min(20, label.length);
-      body.style.setProperty("--src-w", `${widest}ch`);
-    }
-    const row = logRow(stamp, label, text);
-    row.dataset.at = at;
-    row.dataset.from = label;
-    const needle = filter.value.trim().toLowerCase();
-    if (needle && !row.textContent!.toLowerCase().includes(needle)) row.hidden = true;
-    return row;
+    return make(at, label, text);
   };
+  const shown = (row: HTMLElement) =>
+    [...body.querySelectorAll<HTMLElement>(`[data-at="${row.dataset.at}"]`)].some((other) => other.textContent === row.textContent);
+  const oldest = () => body.querySelector<HTMLElement>('[data-at]:not([data-at=""])')?.dataset.at ?? "";
+  const newest = () => [...body.children].map((row) => (row as HTMLElement).dataset.at!).findLast(Boolean) ?? "";
   const onLine = (event: Event) => {
     if (status.textContent !== "live") status.textContent = "live";
+    const row = build((event as MessageEvent<string>).data);
     if (stale) {
       stale = false;
-      body.replaceChildren();
+      const last = newest();
+      seen = !multi && row.dataset.at && row.dataset.at <= last ? last : "";
+      if (!seen && (multi || fed)) {
+        body.replaceChildren();
+        drained = false;
+        older.hidden = false;
+      }
     }
-    body.appendChild(build((event as MessageEvent<string>).data));
-    while (body.childElementCount > MAX_LINES) body.firstElementChild?.remove();
+    fed = true;
+    if (seen && row.dataset.at) {
+      const at = row.dataset.at;
+      if (at < seen || (at === seen && shown(row))) return;
+      if (at > seen) seen = "";
+    }
+    body.appendChild(row);
+    if (store && !follow.checked) return;
+    while (body.childElementCount > MAX_LINES) {
+      body.firstElementChild?.remove();
+      drained = false;
+      older.hidden = false;
+    }
   };
 
   const address = new URL(url, location.origin);
   let asked = Number(address.searchParams.get("tail") ?? 200);
   let history: EventSource | null = null;
-  const loadOlder = () => {
-    asked = Math.min(MAX_LINES, asked + MORE);
-    address.searchParams.set("tail", String(asked));
-    address.searchParams.set("follow", "0");
-    const found: HTMLElement[] = [];
-    const pull = new EventSource(address);
-    history = pull;
-    older.disabled = true;
-    end.set(false);
-    const done = () => {
-      pull.close();
-      history = null;
-      older.disabled = false;
-    };
-    pull.addEventListener("line", (event) => found.push(build((event as MessageEvent<string>).data)));
-    pull.addEventListener("error", done);
-    pull.addEventListener("end", () => {
-      done();
-      found.sort((a, b) => a.dataset.at!.localeCompare(b.dataset.at!));
-      const newest = new Map(found.map((row) => [row.dataset.from, row.dataset.at!]));
-      const later = ([...body.children] as HTMLElement[]).filter((row) => row.dataset.at! > (newest.get(row.dataset.from) ?? ""));
-      const merged = [...found, ...later].slice(-MAX_LINES);
-      const gained = merged.length - body.childElementCount;
-      older.hidden = gained <= 0 || asked >= MAX_LINES;
-      if (gained <= 0) return;
-      const below = body.scrollHeight - body.scrollTop;
-      body.replaceChildren(...merged);
-      body.scrollTop = body.scrollHeight - below;
+  const pull = (tail: number) =>
+    new Promise<HTMLElement[] | null>((resolve) => {
+      const from = new URL(address);
+      from.searchParams.set("tail", String(tail));
+      from.searchParams.set("follow", "0");
+      const found: HTMLElement[] = [];
+      const stream = new EventSource(from);
+      history = stream;
+      const done = (rows: HTMLElement[] | null) => {
+        stream.close();
+        history = null;
+        resolve(rows);
+      };
+      stream.addEventListener("line", (event) => found.push(build((event as MessageEvent<string>).data)));
+      stream.addEventListener("error", () => done(null));
+      stream.addEventListener("end", () => done(found));
     });
+  const growTail = async () => {
+    asked = Math.min(MAX_LINES, asked + MORE);
+    end.set(false);
+    const found = await pull(asked);
+    if (!found) return;
+    found.sort((a, b) => a.dataset.at!.localeCompare(b.dataset.at!));
+    const latest = new Map(found.map((row) => [row.dataset.from, row.dataset.at!]));
+    const later = ([...body.children] as HTMLElement[]).filter((row) => row.dataset.at! > (latest.get(row.dataset.from) ?? ""));
+    const merged = [...found, ...later].slice(-MAX_LINES);
+    const gained = merged.length - body.childElementCount;
+    older.hidden = gained <= 0 || asked >= MAX_LINES;
+    if (gained <= 0) return;
+    const below = body.scrollHeight - body.scrollTop;
+    body.replaceChildren(...merged);
+    body.scrollTop = body.scrollHeight - below;
+  };
+  const page = async () => {
+    const query = new URL(store!, location.origin);
+    query.searchParams.set("from", "0");
+    query.searchParams.set("limit", String(MORE));
+    if (oldest()) query.searchParams.set("until", oldest());
+    const response = await fetch(query);
+    if (!response.ok) throw new Error(await apiError(response));
+    return (await response.json()) as Stored;
+  };
+  const before = (rows: HTMLElement[]) => {
+    const first = oldest();
+    return rows.filter((row) => !first || row.dataset.at! < first || (row.dataset.at === first && !shown(row)));
+  };
+  const loadStored = async () => {
+    end.set(false);
+    let rows: HTMLElement[] = [];
+    let failed = "";
+    if (!drained) {
+      try {
+        const reply = await page();
+        rows = before(reply.lines.map((line) => make(line._time, "", stripAnsi(line._msg))));
+        drained = !reply.full || !rows.length;
+      } catch (e) {
+        failed = (e as Error).message;
+      }
+    }
+    if (!rows.length) {
+      const found = await pull(MAX_LINES);
+      rows = before(found ?? []);
+      older.hidden = !!found && !failed;
+    }
+    if (rows.length && status.textContent === "live, no output yet") status.textContent = "live";
+    if (failed) status.textContent = failed;
+    end.prepend(rows);
+  };
+  let loading = false;
+  const loadOlder = async () => {
+    if (loading || older.hidden) return;
+    loading = true;
+    older.disabled = true;
+    await (store ? loadStored() : growTail());
+    older.disabled = false;
+    loading = false;
   };
   const connect = () => {
     source = new EventSource(url);
@@ -258,8 +335,18 @@ function mount(el: HTMLElement) {
     end.snap();
   });
   time.addEventListener("change", () => body.classList.toggle("hide-time", !time.checked));
-  older.addEventListener("click", loadOlder);
+  older.addEventListener("click", () => void loadOlder());
   const end = tail(body, (value) => (follow.checked = value));
+  if (store) {
+    let top = 0;
+    body.addEventListener("scroll", () => {
+      if (body.scrollTop < top && body.scrollTop < body.clientHeight && !follow.checked) void loadOlder();
+      top = body.scrollTop;
+    });
+    body.addEventListener("wheel", (event) => {
+      if (event.deltaY < 0 && body.scrollTop === 0) void loadOlder();
+    }, { passive: true });
+  }
   follow.addEventListener("change", () => end.set(follow.checked));
 
   viewers.add({

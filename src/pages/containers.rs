@@ -20,7 +20,8 @@ use crate::{
     },
     composables::use_host::{Usage, load},
     layouts::shell::shell,
-    server::utils::params,
+    proto::stable_name,
+    server::utils::{logs, params},
 };
 
 #[page("/hosts/{agent}/containers", with(meta("Containers · Senn")), with(PageMeta { public: false }))]
@@ -140,7 +141,7 @@ pub async fn container(cx: &Cx) -> Result<impl View> {
                         metrics_panel(kind: "container", host: id.as_str(), name: c.name.as_str())
                     </section>
                     <section data-pane="logs" hidden=(true)>
-                        <div data-logs=(format!("/api/hosts/{id}/logs?container={}", c.id))></div>
+                        <div data-logs=(format!("/api/hosts/{id}/logs?container={}", c.id)) data-store=(logs::enabled().then(|| format!("/api/logs/search?host={id}&source=container&name={}", stable_name(&c.name))))></div>
                     </section>
                 } else {
                     <h2 class="crumbs">

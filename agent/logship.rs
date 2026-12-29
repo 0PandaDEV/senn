@@ -215,7 +215,7 @@ async fn containers(ctx: Arc<Ctx>, read: Read, tx: mpsc::Sender<Item>) {
                     continue;
                 };
                 for c in list {
-                    let name = handlers::stable_name(&c.name).to_string();
+                    let name = crate::proto::stable_name(&c.name).to_string();
                     let running = c.state == "running";
                     if running {
                         drained.remove(&c.id);
