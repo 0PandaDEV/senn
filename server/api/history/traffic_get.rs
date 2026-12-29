@@ -8,7 +8,7 @@ use super::search_get::{filter, span};
 use crate::server::utils::{
     http_util::{json, query_map},
     logging::plain,
-    logs,
+    logs, rollup,
 };
 
 #[route(GET "/api/logs/traffic")]
@@ -26,8 +26,16 @@ pub async fn traffic(cx: &Cx) -> Result<Response> {
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(100)
         .clamp(1, 5000);
-    let data = logs::traffic(&filter(&q), from, to, step, top)
-        .await
-        .map_err(|e| plain(502, &e))?;
+    let filter = filter(&q);
+    let totals = step % 3600 == 0 && filter.only_host_and_name() && rollup::ready().await;
+    let data = if totals {
+        rollup::traffic(&filter, from, to, step, top)
+            .await
+            .map_err(|e| plain(500, &e.to_string()))?
+    } else {
+        logs::traffic(&filter, from, to, step, top)
+            .await
+            .map_err(|e| plain(502, &e))?
+    };
     Ok(json(&data))
 }

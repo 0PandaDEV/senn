@@ -9,6 +9,7 @@ use crate::server::utils::{
     http_util::{json, query_map},
     logging::plain,
     logs::{self, Filter},
+    rollup,
 };
 
 #[route(GET "/api/logs/names")]
@@ -21,8 +22,18 @@ pub async fn names(cx: &Cx) -> Result<Response> {
         ..filter(&q)
     };
     let traffic = q.contains_key("traffic");
-    let found = logs::names(&base, traffic, from, to)
-        .await
-        .map_err(|e| plain(502, &e))?;
+    let totals = traffic
+        && to - from >= 2.0 * 86400.0 - 60.0
+        && base.only_host_and_name()
+        && rollup::ready().await;
+    let found = if totals {
+        rollup::names(&base, from, to)
+            .await
+            .map_err(|e| plain(500, &e.to_string()))?
+    } else {
+        logs::names(&base, traffic, from, to)
+            .await
+            .map_err(|e| plain(502, &e))?
+    };
     Ok(json(&found))
 }

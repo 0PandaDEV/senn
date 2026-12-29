@@ -5,7 +5,7 @@ use tokio::sync::Semaphore;
 
 use crate::proto::LogLine;
 
-use super::{access, config::config, geo};
+use super::{access, config::config, geo, rollup::Counts, state};
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -18,7 +18,7 @@ static QUERIES: Semaphore = Semaphore::const_new(2);
 
 pub const SEARCHABLE_AFTER: Duration = Duration::from_secs(1);
 
-const TOP: [(&str, &str); 8] = [
+pub const TOP: [(&str, &str); 8] = [
     ("path", "Paths"),
     ("vhost", "Domains"),
     ("client", "Visitors"),
@@ -41,7 +41,7 @@ fn url(path: &str) -> Result<String, String> {
     Ok(format!("{base}{path}"))
 }
 
-fn row(host: &str, line: LogLine) -> String {
+fn row(host: &str, line: LogLine) -> Map<String, Value> {
     let mut out = Map::new();
     if !line.proxy.is_empty()
         && let Some(fields) = access::parse(&line.proxy, &line.msg)
@@ -70,7 +70,7 @@ fn row(host: &str, line: LogLine) -> String {
     if out["source"] == "container" {
         out.insert("container".into(), out["name"].clone());
     }
-    Value::Object(out).to_string()
+    out
 }
 
 pub async fn ingest(host: &str, lines: Vec<LogLine>) -> bool {
@@ -78,10 +78,26 @@ pub async fn ingest(host: &str, lines: Vec<LogLine>) -> bool {
     else {
         return false;
     };
-    let body: Vec<String> = lines.into_iter().map(|l| row(host, l)).collect();
+    let mut counts = Counts::default();
+    let body: Vec<String> = lines
+        .into_iter()
+        .map(|line| {
+            let mut fields = row(host, line);
+            if fields.contains_key("kind") {
+                counts.add(&fields);
+                fields.insert("rolled".into(), json!("1"));
+            }
+            Value::Object(fields).to_string()
+        })
+        .collect();
     let sent = CLIENT.post(endpoint).body(body.join("\n")).send().await;
     match sent.and_then(|r| r.error_for_status()) {
-        Ok(_) => true,
+        Ok(_) => {
+            if let Err(e) = counts.save(None).await {
+                tracing::warn!("traffic totals were not updated: {e}");
+            }
+            true
+        }
         Err(e) => {
             tracing::warn!("log storage did not accept logs: {e}");
             false
@@ -116,6 +132,14 @@ pub struct Filter {
 }
 
 impl Filter {
+    pub fn only_host_and_name(&self) -> bool {
+        self.source.is_none()
+            && self.country.is_none()
+            && self.agent.is_none()
+            && self.exact.is_empty()
+            && self.text.trim().is_empty()
+    }
+
     fn query(&self) -> String {
         let mut parts: Vec<String> = [("host", &self.host), ("source", &self.source)]
             .into_iter()
@@ -244,7 +268,28 @@ const AGENT: &str =
     r#"(?:User-Agent":\[?"|" [0-9]{3} (?:[0-9]+|-) "[^"]*" ")(?P<agent>(?:[^"\\]|\\.)*)"#;
 
 fn agents() -> String {
-    format!("| extract_regexp {} from _msg", quote(AGENT))
+    format!(
+        r#"| extract_regexp if (agent:"") {} from _msg"#,
+        quote(AGENT)
+    )
+}
+
+pub async fn oldest_request() -> Result<Option<i64>, String> {
+    let query = "kind:=http | stats min(_time) t".to_string();
+    let found = rows(query, 0.0, format!("{}", state::now() + 86400), None).await?;
+    Ok(found
+        .first()
+        .and_then(|r| r["t"].as_str())
+        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+        .map(|t| t.as_second()))
+}
+
+pub async fn uncounted(from: i64, to: i64) -> Result<Vec<Value>, String> {
+    let query = format!(
+        r#"kind:=http rolled:"" {} | fields _time, host, name, service, path, vhost, client, country, status, class, method, bytes, duration, agent"#,
+        agents()
+    );
+    rows(query, from as f64, to.to_string(), None).await
 }
 
 pub async fn traffic(
@@ -257,7 +302,10 @@ pub async fn traffic(
     let mut base = format!("{} kind:=http", filter.query());
     if let Some(agent) = &filter.agent {
         let agent = quote(agent);
-        base = format!("{base} *{agent}* {} | filter agent:={agent}", agents());
+        base = format!(
+            "{base} (agent:={agent} or *{agent}*) {} | filter agent:={agent}",
+            agents()
+        );
     }
     let classes = rows(
         format!("{base} | stats by (_time:{step}s, class) count() total"),

@@ -54,7 +54,7 @@ pub struct UserRecord {
 
 static POOL: OnceLock<SqlitePool> = OnceLock::new();
 
-fn pool() -> &'static SqlitePool {
+pub fn pool() -> &'static SqlitePool {
     POOL.get().expect("database not initialised")
 }
 

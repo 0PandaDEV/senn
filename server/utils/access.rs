@@ -22,6 +22,7 @@ struct Entry {
     status: u64,
     bytes: u64,
     duration: Option<f64>,
+    agent: String,
 }
 
 impl Entry {
@@ -36,6 +37,9 @@ impl Entry {
         out.insert("status".into(), json!(self.status.to_string()));
         out.insert("class".into(), json!(format!("{}xx", self.status / 100)));
         out.insert("bytes".into(), json!(self.bytes.to_string()));
+        if !self.agent.is_empty() {
+            out.insert("agent".into(), json!(self.agent));
+        }
         if let Some(d) = self.duration {
             out.insert("duration".into(), json!(format!("{d:.6}")));
         }
@@ -67,6 +71,10 @@ fn caddy_json(data: &Value) -> Option<Entry> {
         status: status(data["status"].as_u64()?)?,
         bytes: data["size"].as_u64().unwrap_or(0),
         duration: data["duration"].as_f64(),
+        agent: request["headers"]["User-Agent"][0]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
@@ -79,6 +87,7 @@ fn traefik_json(data: &Value) -> Option<Entry> {
         status: status(data["DownstreamStatus"].as_u64()?)?,
         bytes: data["DownstreamContentSize"].as_u64().unwrap_or(0),
         duration: data["Duration"].as_f64().map(|n| n / 1e9),
+        agent: text(data, "request_User-Agent"),
     })
 }
 
@@ -110,6 +119,7 @@ fn common(proxy: &str, line: &str) -> Option<Entry> {
         status,
         bytes,
         duration,
+        agent: rest.split('"').nth(3).unwrap_or_default().to_string(),
     })
 }
 
@@ -127,6 +137,7 @@ mod tests {
         assert_eq!(nginx["path"], "/a");
         assert_eq!(nginx["class"], "4xx");
         assert_eq!(nginx["bytes"], "153");
+        assert_eq!(nginx["agent"], "curl/8");
         assert!(!nginx.contains_key("duration"));
 
         let traefik = parse(
