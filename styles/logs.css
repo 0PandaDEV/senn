@@ -391,12 +391,11 @@
     width: 100%;
     aspect-ratio: 1000 / 634;
     opacity: 0;
-    transition:
-      opacity 0.3s,
-      --fade-l 0.2s,
-      --fade-r 0.2s,
-      --fade-t 0.2s,
-      --fade-b 0.2s;
+    transition: opacity 0.3s;
+    mask-image:
+      linear-gradient(to right, transparent, #000 1rem, #000 calc(100% - 1rem), transparent),
+      linear-gradient(transparent, #000 1rem, #000 calc(100% - 1rem), transparent);
+    mask-composite: intersect;
 
     &.ready {
       opacity: 1;
@@ -407,7 +406,22 @@
     }
   }
 
+  .history-card[data-card] {
+    --rows: 10;
+    --fit: calc(var(--rows) * (var(--control-h) + var(--space-4)) - var(--space-4) + 2 * var(--space-16));
+    gap: 0;
+    padding: var(--space-16) 0 0;
+
+    header {
+      padding-inline: var(--space-16);
+    }
+  }
+
   .history-bars {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    max-height: var(--fit);
+    padding: var(--space-16);
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -415,16 +429,57 @@
 
     li {
       display: flex;
+      flex: none;
+      align-items: center;
       justify-content: space-between;
       gap: var(--space-16);
-      padding: var(--space-4) var(--space-8);
+      height: var(--control-h);
+      padding: var(--space-8);
+      line-height: 16px;
       border-radius: calc(4px * var(--k));
       background: linear-gradient(to right, color-mix(in srgb, var(--accent) 20%, transparent) var(--share), transparent var(--share));
+      cursor: pointer;
+      transition: var(--hover-transition);
+
+      &:hover,
+      &:focus-visible {
+        background-color: var(--element-hover);
+      }
+
+      &[aria-pressed="true"] {
+        box-shadow: inset 0 0 0 1px var(--accent);
+      }
     }
 
     span {
       overflow: hidden;
       white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  }
+
+  .history-countries .history-card[data-card] {
+    --rows: 12;
+  }
+
+  .history-countries .history-bars {
+    flex-basis: 0;
+    min-height: var(--fit);
+    max-height: none;
+  }
+
+  .history-picked {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
+    min-width: 0;
+
+    button {
+      max-width: 100%;
+    }
+
+    span {
+      overflow: hidden;
       text-overflow: ellipsis;
     }
   }
@@ -437,6 +492,21 @@
 
   .history-tops > * {
     flex-basis: max(20rem, 30%);
+  }
+
+  .history-tops > [data-card="ua"] {
+    flex-basis: 100%;
+
+    li {
+      height: auto;
+      min-height: var(--control-h);
+    }
+
+    span {
+      min-width: 0;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
 
   .history-countries {

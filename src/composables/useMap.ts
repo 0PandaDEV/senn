@@ -1,17 +1,13 @@
 type Id = { source: string; id: string };
-type Camera = { zoom: number };
-type Bounds = { getWest(): number; getEast(): number; getSouth(): number; getNorth(): number };
+type LngLat = { lng: number; lat: number };
 type MapEvent = { point: { x: number; y: number } };
 type GL = {
   on(type: string, run: (event: MapEvent) => void): void;
   once(type: string, run: () => void): void;
   getZoom(): number;
-  getBounds(): Bounds;
   getCanvas(): HTMLCanvasElement;
   queryRenderedFeatures(point: MapEvent["point"], options: { layers: string[] }): { properties: { c: string } }[];
-  cameraForBounds(bounds: number[][]): Camera | undefined;
-  setMinZoom(zoom: number): void;
-  fitBounds(bounds: number[][], options?: { duration: number }): void;
+  fitBounds(bounds: number[][], options?: { duration?: number; padding: number }): void;
   setFeatureState(feature: Id, state: Record<string, number | boolean>): void;
   removeFeatureState(feature: { source: string }): void;
   zoomIn(): void;
@@ -20,7 +16,7 @@ type GL = {
   remove(): void;
   touchZoomRotate: { disableRotation(): void };
 };
-type Library = { Map: new (options: Record<string, unknown>) => GL };
+type Library = { Map: new (options: Record<string, unknown>) => GL; LngLat: new (lng: number, lat: number) => LngLat };
 
 const LIBRARY = "/vendor/maplibre";
 const WORLD = [
@@ -29,6 +25,17 @@ const WORLD = [
 ];
 const DEEPEST = 8;
 const SOURCE = "world";
+const TILE = 512;
+
+const across = (lng: number) => (lng + 180) / 360;
+const down = (lat: number) => (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2;
+const longitude = (x: number) => x * 360 - 180;
+const latitude = (y: number) => (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+const WEST = across(WORLD[0]![0]!);
+const EAST = across(WORLD[1]![0]!);
+const NORTH = down(WORLD[1]![1]!);
+const SOUTH = down(WORLD[0]![1]!);
+const hold = (value: number, low: number, high: number) => (low > high ? (low + high) / 2 : Math.min(high, Math.max(low, value)));
 
 let library: Promise<Library> | null = null;
 
@@ -60,12 +67,11 @@ function solid(value: string): string {
   return `rgb(${r}, ${g}, ${b})`;
 }
 
-export function worldMap(box: HTMLElement, name: (code: string) => string, fail: (e: Error) => void) {
+export function worldMap(box: HTMLElement, name: (code: string) => string, fail: (e: Error) => void, pick: (code: string) => void) {
   const view = document.createElement("div");
   view.className = "history-world";
   view.setAttribute("role", "img");
   view.setAttribute("aria-label", "Requests by country");
-  view.setAttribute("data-fade-on", "");
   box.append(view);
 
   let hits = new Map<string, number>();
@@ -73,7 +79,7 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
   let started = false;
 
   const start = async () => {
-    const [{ Map: Gl }] = await Promise.all([load(), styled(box)]);
+    const [{ Map: Gl, LngLat: Point }] = await Promise.all([load(), styled(box)]);
     if (!view.isConnected) return;
     const style = getComputedStyle(box);
     const color = (key: string) => solid(style.getPropertyValue(key).trim());
@@ -83,6 +89,18 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
     const hovered = ["boolean", ["feature-state", "hover"], false];
     const polygons = ["==", ["geometry-type"], "Polygon"];
     const dots = ["==", ["geometry-type"], "Point"];
+    const edge = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const inner = (length: number) => Math.max(1, length - 2 * edge());
+    const whole = () => Math.log2(Math.min(inner(view.clientWidth) / (EAST - WEST), inner(view.clientHeight) / (SOUTH - NORTH)) / TILE);
+    const constrain = (center: LngLat, zoom: number) => {
+      const next = Math.min(DEEPEST, Math.max(whole(), zoom));
+      const world = TILE * 2 ** next;
+      const halfWidth = inner(view.clientWidth) / 2 / world;
+      const halfHeight = inner(view.clientHeight) / 2 / world;
+      const x = hold(across(center.lng), WEST + halfWidth, EAST - halfWidth);
+      const y = hold(down(center.lat), NORTH + halfHeight, SOUTH - halfHeight);
+      return { center: new Point(longitude(x), latitude(y)), zoom: next };
+    };
     const map = new Gl({
       container: view,
       attributionControl: false,
@@ -93,8 +111,9 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
       cooperativeGestures: matchMedia("(pointer: coarse)").matches,
       maxZoom: DEEPEST,
       minZoom: -2,
-      maxBounds: WORLD,
+      transformConstrain: constrain,
       bounds: WORLD,
+      fitBoundsOptions: { padding: edge() },
       style: {
         version: 8,
         sources: { [SOURCE]: { type: "geojson", data: `${location.origin}/world.geojson`, promoteId: "c" } },
@@ -127,14 +146,6 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
     });
     map.touchZoomRotate.disableRotation();
 
-    const fade = () => {
-      const seen = map.getBounds();
-      view.toggleAttribute("data-fade-l", seen.getWest() > -179);
-      view.toggleAttribute("data-fade-r", seen.getEast() < 179);
-      view.toggleAttribute("data-fade-t", seen.getNorth() < 82);
-      view.toggleAttribute("data-fade-b", seen.getSouth() > -55);
-    };
-
     let hover = "";
     const point = (code: string) => {
       if (code === hover) return;
@@ -146,15 +157,18 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
       const code = map.queryRenderedFeatures(event.point, { layers: ["dot", "land"] })[0]?.properties.c ?? "";
       point(code);
       map.getCanvas().title = code ? `${name(code)}: ${hits.get(code) ?? 0}` : "";
+      map.getCanvas().style.cursor = hits.get(code) ? "pointer" : "";
     };
     map.on("mousemove", over);
-    map.on("click", over);
+    map.on("click", (event) => {
+      over(event);
+      if (hits.get(hover)) pick(hover);
+    });
     map.on("mouseout", () => point(""));
-    map.on("move", fade);
 
     box.querySelector("[data-zoom-in]")!.addEventListener("click", () => map.zoomIn());
     box.querySelector("[data-zoom-out]")!.addEventListener("click", () => map.zoomOut());
-    box.querySelector("[data-zoom-reset]")!.addEventListener("click", () => map.fitBounds(WORLD));
+    box.querySelector("[data-zoom-reset]")!.addEventListener("click", () => map.fitBounds(WORLD, { padding: edge() }));
 
     map.once("load", () => {
       paint = () => {
@@ -164,9 +178,11 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
         hover = "";
       };
       paint();
-      fade();
       map.once("idle", () => view.classList.add("ready"));
     });
+
+    let resting = true;
+    map.on("zoomend", () => (resting = map.getZoom() - whole() < 0.01));
 
     const sized = new ResizeObserver(() => {
       if (!view.isConnected) {
@@ -175,7 +191,7 @@ export function worldMap(box: HTMLElement, name: (code: string) => string, fail:
         return;
       }
       map.resize();
-      if (!view.hasAttribute("data-fade-l") && !view.hasAttribute("data-fade-t")) map.fitBounds(WORLD, { duration: 0 });
+      if (resting) map.fitBounds(WORLD, { duration: 0, padding: edge() });
     });
     sized.observe(view);
   };

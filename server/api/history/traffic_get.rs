@@ -21,7 +21,12 @@ pub async fn traffic(cx: &Cx) -> Result<Response> {
         .unwrap_or(60)
         .max(((to - from) / 1000.0).ceil() as u64)
         .max(1);
-    let data = logs::traffic(&filter(&q), from, to, step)
+    let top = q
+        .get("top")
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(100)
+        .clamp(1, 5000);
+    let data = logs::traffic(&filter(&q), from, to, step, top)
         .await
         .map_err(|e| plain(502, &e))?;
     Ok(json(&data))

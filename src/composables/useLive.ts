@@ -44,7 +44,7 @@ function same(a: Node, b: Node): boolean {
   return a.tagName === b.tagName && key(a) === key(b);
 }
 
-function morph(from: Node, to: Node) {
+export function morph(from: Node, to: Node) {
   if (from.nodeType === Node.TEXT_NODE || from.nodeType === Node.COMMENT_NODE) {
     if (from.nodeValue !== to.nodeValue) from.nodeValue = to.nodeValue;
     return;

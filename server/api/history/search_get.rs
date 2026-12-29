@@ -21,6 +21,11 @@ pub fn filter(q: &HashMap<String, String>) -> Filter {
         source: text("source"),
         name: text("name"),
         country: text("country"),
+        exact: ["path", "vhost", "client"]
+            .into_iter()
+            .filter_map(|key| text(key).map(|value| (key, value)))
+            .collect(),
+        agent: text("ua"),
         text: text("q").unwrap_or_default(),
     }
 }

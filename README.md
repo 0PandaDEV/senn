@@ -77,11 +77,11 @@ If storage is down the panel buffers samples in memory for 5 minutes, then drops
 
 With `SENN_LOGS_URL` set, an agent can send its container logs and the host journal to VictoriaLogs. Turn this on or off per host under Agents, Edit. New agents start with it on, agents added before this setting start with it off. Search them under Log search. Logs are kept for 30 days or until they reach 5 GiB, change that with `SENN_LOGS_RETENTION` and `SENN_LOGS_MAX_SIZE`. Logs can contain secrets, anyone signed in to the panel can read them.
 
-Traffic shows requests, errors, response times and top paths, domains and clients, read from the access logs of containers whose image name contains `caddy`, `nginx` or `traefik`, and of host systemd services with those names that log to the journal. Access logs written to files are not read.
+Traffic shows requests, errors, response times and top paths, domains, clients and user agents, read from the access logs of containers whose image name contains `caddy`, `nginx` or `traefik`, and of host systemd services with those names that log to the journal. Access logs written to files are not read.
 
 - nginx: the official image logs to stdout already. The default format has no response time.
 - Caddy: add `log` to each site.
-- Traefik: add `--accesslog=true`.
+- Traefik: add `--accesslog=true`, and `--accesslog.fields.headers.names.User-Agent=keep` for user agents.
 
 Countries come from the free DB-IP country database, which the panel downloads monthly. Set `SENN_GEOIP=false` to turn that off.
 

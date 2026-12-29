@@ -15,14 +15,15 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 
 pub const SEARCHABLE_AFTER: Duration = Duration::from_secs(1);
 
-const TOP: [(&str, &str, usize); 7] = [
-    ("path", "Paths", 10),
-    ("vhost", "Domains", 10),
-    ("client", "Visitors", 10),
-    ("country", "Countries", 300),
-    ("status", "Status codes", 10),
-    ("method", "Methods", 10),
-    ("name", "Proxies", 10),
+const TOP: [(&str, &str); 8] = [
+    ("path", "Paths"),
+    ("vhost", "Domains"),
+    ("client", "Visitors"),
+    ("ua", "User agents"),
+    ("country", "Countries"),
+    ("status", "Status codes"),
+    ("method", "Methods"),
+    ("name", "Proxies"),
 ];
 
 pub fn enabled() -> bool {
@@ -106,6 +107,8 @@ pub struct Filter {
     pub source: Option<String>,
     pub name: Option<String>,
     pub country: Option<String>,
+    pub exact: Vec<(&'static str, String)>,
+    pub agent: Option<String>,
     pub text: String,
 }
 
@@ -121,6 +124,11 @@ impl Filter {
         if let Some(code) = &self.country {
             parts.push(format!("country:={}", quote(code)));
         }
+        parts.extend(
+            self.exact
+                .iter()
+                .map(|(key, value)| format!("{key}:={}", quote(value))),
+        );
         parts.extend(
             self.text
                 .split_whitespace()
@@ -230,8 +238,24 @@ async fn range(query: String, from: f64, to: f64, step: u64) -> Result<Value, St
     Ok(data["data"]["result"].clone())
 }
 
-pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<Value, String> {
-    let base = format!("{} kind:=http", filter.query());
+const AGENT: &str =
+    r#"(?:User-Agent":\[?"|" [0-9]{3} (?:[0-9]+|-) "[^"]*" ")(?P<agent>(?:[^"\\]|\\.)*)"#;
+
+fn agents() -> String {
+    format!("| extract_regexp {} from _msg", quote(AGENT))
+}
+
+pub async fn traffic(
+    filter: &Filter,
+    from: f64,
+    to: f64,
+    step: u64,
+    top: usize,
+) -> Result<Value, String> {
+    let mut base = format!("{} kind:=http", filter.query());
+    if let Some(agent) = &filter.agent {
+        base = format!("{base} {} | filter agent:={}", agents(), quote(agent));
+    }
     let classes = rows(
         format!("{base} | stats by (_time:{step}s, class) count() total"),
         from,
@@ -267,15 +291,34 @@ pub async fn traffic(filter: &Filter, from: f64, to: f64, step: u64) -> Result<V
         format!("{to:.9}"),
         None,
     );
-    let tops = futures::future::try_join_all(TOP.map(|(field, title, limit)| {
+    let tops = futures::future::try_join_all(TOP.map(|(field, title)| {
+        let limit = if field == "country" { 300 } else { top };
+        let (source, column) = if field == "ua" {
+            let source = format!("{base} {} | filter agent:* !agent:=\"-\"", agents());
+            (source, "agent")
+        } else {
+            (format!("{base} {field}:*"), field)
+        };
+        let by = if field == "name" {
+            "host, name, service"
+        } else {
+            column
+        };
         let query = format!(
-            "{base} {field}:* | stats by ({field}) count() hits | sort by (hits desc, {field}) limit {limit}"
+            "{source} | stats by ({by}) count() hits | sort by (hits desc, {by}) limit {limit}"
         );
         async move {
             let found = rows(query, from, format!("{to:.9}"), None).await?;
             let items: Vec<Value> = found
                 .iter()
-                .map(|r| json!({ "value": r[field], "hits": r["hits"] }))
+                .map(|r| {
+                    json!({
+                        "value": r[column],
+                        "hits": r["hits"],
+                        "host": r["host"],
+                        "service": r["service"],
+                    })
+                })
                 .collect();
             Ok::<_, String>(json!({ "key": field, "title": title, "items": items }))
         }
@@ -304,11 +347,12 @@ mod tests {
         let filter = Filter {
             host: Some("a\"} or *".into()),
             text: "foo.bar \"|".into(),
+            exact: vec![("path", "/a\" or *".into())],
             ..Default::default()
         };
         assert_eq!(
             filter.query(),
-            r#"{host="a\"} or *"} ~"(?i)foo\\.bar" ~"(?i)\"\\|""#
+            r#"{host="a\"} or *"} path:="/a\" or *" ~"(?i)foo\\.bar" ~"(?i)\"\\|""#
         );
     }
 }

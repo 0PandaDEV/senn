@@ -2,6 +2,7 @@ import { Chart, formatValue } from "./useChart.js";
 import type { ChartOptions, Line, Point } from "./useChart.js";
 import { follow } from "./useFollow.js";
 import type { Follow } from "./useFollow.js";
+import { morph } from "./useLive.js";
 import { logRow } from "./useLogs.js";
 import { worldMap } from "./useMap.js";
 import { apiError, escapeHtml, stripAnsi } from "./useStream.js";
@@ -11,6 +12,7 @@ import type { RangeExpr, Refresh } from "./useTimeRange.js";
 type Row = { _time: string; _msg: string; host: string; name: string; stack?: string; service?: string; source: string };
 type Series = { metric: Record<string, string>; values: [number, string][] };
 type Slice = { _time: string; class?: string; total: string };
+type Top = { value: string; hits: string; host?: string; service?: string };
 type Traffic = {
   from: number;
   to: number;
@@ -20,16 +22,18 @@ type Traffic = {
   volume: Slice[];
   hours: Slice[];
   totals: Record<string, string> | null;
-  tops: { key: string; title: string; items: { value: string; hits: string }[] }[];
+  tops: { key: string; title: string; items: Top[] }[];
 };
 
 const PAGE = 500;
+const TOP_PAGE = 100;
 const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600, 43200, 86400];
 const CLASSES: [string, string][] = [["1xx", "#c58ae0"], ["2xx", "#46c27f"], ["3xx", "#7aa7ff"], ["4xx", "#e3a857"], ["5xx", "#f0706d"]];
 
 const SHARES = ["#7aa7ff", "#46c27f", "#e3a857", "#d98fb4", "#6ccbd9", "#c58ae0", "#b5c46c", "#f0706d"];
 const TIMINGS: [string, string][] = [["p50", "#7aa7ff"], ["p75", "#46c27f"], ["p95", "#e3a857"], ["p99", "#c58ae0"], ["max", "#f0706d"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const FILTERS: Record<string, string> = { country: "Country", client: "Visitor", path: "Path", vhost: "Domain", ua: "User agent" };
 
 const seconds = () => Date.now() / 1000;
 
@@ -51,18 +55,20 @@ for (let a = 65; a <= 90; a++) {
   }
 }
 
-function barList(title: string, items: { label: string; hits: number }[], total: number): string {
+type Bar = { value: string; label: string; hits: number };
+
+function barList(title: string, key: string, items: Bar[], total: number, chosen: string | undefined): string {
   const rows = items
     .map(
       (i) =>
-        `<li title="${escapeHtml(i.label)}" style="--share:${total ? (i.hits / total) * 100 : 0}%"><span>${escapeHtml(i.label)}</span><b class="num">${formatValue(i.hits, "count")}</b></li>`,
+        `<li role="button" tabindex="0" aria-pressed="${i.value === chosen}" data-filter="${key}" data-value="${escapeHtml(i.value)}" title="${escapeHtml(i.label)}" style="--share:${total ? (i.hits / total) * 100 : 0}%"><span>${escapeHtml(i.label)}</span><b class="num">${formatValue(i.hits, "count")}</b></li>`,
     )
     .join("");
-  return `<section class="history-card"><header><h3>${escapeHtml(title)}</h3><span class="muted">Requests</span></header><ul class="history-bars">${rows}</ul></section>`;
+  return `<section class="history-card" data-card="${key}" data-key="${key}"><header><h3>${escapeHtml(title)}</h3><span class="muted">Requests</span></header><ul class="history-bars">${rows}</ul></section>`;
 }
 
 const card = (title: string, note: string, body: string) =>
-  `<section class="history-card"><header><h3>${escapeHtml(title)}</h3><span class="muted">${note}</span></header>${body}</section>`;
+  `<section class="history-card" data-key="${escapeHtml(title)}"><header><h3>${escapeHtml(title)}</h3><span class="muted">${note}</span></header>${body}</section>`;
 
 function statusColor(code: string, rank: number): string {
   const base = CLASSES.find(([cls]) => cls[0] === code[0])?.[1] ?? "#8d8986";
@@ -77,7 +83,7 @@ function donut(title: string, items: { label: string; hits: number; color: strin
   const rows = all
     .map(
       (i) =>
-        `<li><i style="background:${i.color}"></i><span>${escapeHtml(i.label)}</span><small class="num">${total ? Math.round((i.hits / total) * 100) : 0}%</small><b class="num">${formatValue(i.hits, "count")}</b></li>`,
+        `<li title="${escapeHtml(i.label)}"><i style="background:${i.color}"></i><span>${escapeHtml(i.label)}</span><small class="num">${total ? Math.round((i.hits / total) * 100) : 0}%</small><b class="num">${formatValue(i.hits, "count")}</b></li>`,
     )
     .join("");
   return card(title, "Requests", `<div class="history-donut"><div class="donut"><i style="background:conic-gradient(${stops || "var(--element-hover) 0 100%"})"></i><b class="num">${formatValue(total, "count")}</b></div><ul>${rows}</ul></div>`);
@@ -98,6 +104,12 @@ function heatmap(hours: Slice[]): string {
     .join("");
   const axis = [0, 6, 12, 18].map((h) => `<small>${String(h).padStart(2, "0")}:00</small>`).join("");
   return card("Busiest hours", "Requests by weekday and hour", `<div class="history-heat">${rows}<span></span>${axis}</div>`);
+}
+
+function fill(el: HTMLElement, html: string) {
+  const next = el.cloneNode(false) as HTMLElement;
+  next.innerHTML = html;
+  morph(el, next);
 }
 
 function stamp(time: string): string {
@@ -128,9 +140,16 @@ function mount(root: HTMLElement) {
   let names = "";
   let busy = false;
   let stale = false;
+  let top = TOP_PAGE;
 
   const picker = new TimePicker(range, refresh);
   root.querySelector(".metrics-bar")!.prepend(picker.el);
+
+  const picked = new Map<string, string>();
+  const chips = document.createElement("div");
+  chips.className = "history-picked";
+  chips.hidden = true;
+  root.querySelector(".metrics-bar")!.append(chips);
 
   const span = (): [number, number] => {
     const now = new Date();
@@ -146,8 +165,9 @@ function mount(root: HTMLElement) {
       host: host.value,
       source: traffic ? "" : source!.value,
       name: name.value,
-      country,
       q: country ? "" : typed,
+      ...Object.fromEntries(picked),
+      country: picked.get("country") ?? country,
     };
   };
 
@@ -318,9 +338,9 @@ function mount(root: HTMLElement) {
 
   let world: ((hits: Map<string, number>) => Promise<void>) | null = null;
 
-  const drawMap = async (items: { value: string; hits: string }[], total: number) => {
+  const drawMap = async (items: Top[], total: number) => {
     const hits = new Map(items.map((i) => [i.value, Number(i.hits)]));
-    world ??= worldMap(map.querySelector<HTMLElement>(".history-map")!, countryName, fail);
+    world ??= worldMap(map.querySelector<HTMLElement>(".history-map")!, countryName, fail, (code) => toggle("country", code));
     await world(hits);
     const known = [...hits.values()].reduce((a, b) => a + b, 0);
     map.querySelector("p")!.textContent = total > known ? `${formatValue(total - known, "count")} requests from local or unknown addresses are not on the map` : "";
@@ -328,20 +348,20 @@ function mount(root: HTMLElement) {
 
   const loadTraffic = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
     const step = STEPS.find((s) => s >= (to - from) / 90) ?? 86400;
-    const data = await get<Traffic>("/api/logs/traffic", { ...params(from, to), step: String(step) }, signal);
+    const data = await get<Traffic>("/api/logs/traffic", { ...params(from, to), step: String(step), top: String(top) }, signal);
     if (held(auto)) return;
     const totals = data.totals ?? {};
-    const count = (key: string) => Number(totals[key] ?? 0);
+    const count = (key: string) => Number(totals[key]) || 0;
     const p95 = Number(totals.p95);
     const tile = (label: string, value: string, warn = false) => `<div class="stat-tile${warn ? " warn" : ""}"><span>${label}</span><b>${value}</b></div>`;
-    tiles.innerHTML = [
+    fill(tiles, [
       tile("Requests", formatValue(count("requests"), "count")),
       tile("Visitors (IPs)", formatValue(count("clients"), "count")),
       tile("4xx", formatValue(count("client_errors"), "count"), count("client_errors") > 0),
       tile("5xx", formatValue(count("server_errors"), "count"), count("server_errors") > 0),
       tile("Sent", formatValue(count("bytes"), "bytes")),
       tile("Response p95", totals.p95 && Number.isFinite(p95) ? p95 < 0.001 ? "&lt;1 ms" : `${(p95 * 1000).toFixed(0)} ms` : "–"),
-    ].join("");
+    ].join(""));
     for (const { chart, lines } of charts) {
       const list = lines(data);
       const has = list.some((l) => l.points.length);
@@ -350,31 +370,36 @@ function mount(root: HTMLElement) {
     }
     const requests = count("requests");
     await drawMap(data.tops.find((t) => t.key === "country")?.items ?? [], requests);
-    const list = (top: Traffic["tops"][number], limit: number) =>
+    const list = (top: Traffic["tops"][number]) =>
       barList(
         top.title,
+        top.key,
         top.items
-          .map((i) => ({ label: top.key === "country" ? countryName(i.value) : i.value, hits: Number(i.hits) }))
-          .sort((a, b) => b.hits - a.hits || a.label.localeCompare(b.label))
-          .slice(0, limit),
+          .map((i) => ({ value: i.value, label: top.key === "country" ? countryName(i.value) : i.value, hits: Number(i.hits) }))
+          .sort((a, b) => b.hits - a.hits || a.label.localeCompare(b.label)),
         requests,
+        picked.get(top.key),
       );
-    countries.innerHTML = list(data.tops.find((t) => t.key === "country")!, 12);
+    const proxy = (i: Top) => {
+      const where = i.service?.endsWith(".service") ? i.service.slice(0, -8) : i.value;
+      return host.value ? where : `${hosts.get(i.host ?? "") ?? i.host} ${where}`;
+    };
+    fill(countries, list(data.tops.find((t) => t.key === "country")!));
     const share = (top: Traffic["tops"][number]) => {
       const ranks: Record<string, number> = {};
       const items = top.items.map((i, n) => {
-        const label = i.value;
+        const label = top.key === "name" ? proxy(i) : i.value;
         const kind = label[0]!;
         const color = top.key === "status" ? statusColor(label, (ranks[kind] = (ranks[kind] ?? -1) + 1)) : SHARES[n % SHARES.length]!;
         return { label, hits: Number(i.hits), color };
       });
       return donut(top.title, items, requests);
     };
-    tops.innerHTML = data.tops
+    fill(tops, data.tops
       .filter((top) => top.key !== "country" && top.items.length)
-      .map((top) => (["status", "method", "name"].includes(top.key) ? share(top) : list(top, 10)))
-      .join("");
-    busiest.innerHTML = data.hours.length ? heatmap(data.hours) : "";
+      .map((top) => (["status", "method", "name"].includes(top.key) ? share(top) : list(top)))
+      .join(""));
+    fill(busiest, data.hours.length ? heatmap(data.hours) : "");
   };
 
   const fail = (e: Error) => {
@@ -402,6 +427,48 @@ function mount(root: HTMLElement) {
       if (abort === current) busy = false;
     }
   };
+
+  const toggle = (key: string, value: string) => {
+    if (picked.get(key) === value) picked.delete(key);
+    else picked.set(key, value);
+    chips.hidden = !picked.size;
+    chips.innerHTML = [...picked]
+      .map(([k, v]) => {
+        const label = `${FILTERS[k]}: ${k === "country" ? countryName(v) : v}`;
+        return `<button type="button" class="button" data-filter="${k}" data-value="${escapeHtml(v)}" title="${escapeHtml(label)}" aria-label="Remove filter ${escapeHtml(label)}"><span>${escapeHtml(label)}</span><b aria-hidden="true">×</b></button>`;
+      })
+      .join("");
+    void load();
+  };
+
+  const choose = (event: Event) => {
+    const el = (event.target as Element).closest<HTMLElement>("[data-filter]");
+    const selection = getSelection();
+    if (!el || (selection && !selection.isCollapsed && el.contains(selection.anchorNode))) return;
+    toggle(el.dataset.filter!, el.dataset.value!);
+  };
+  root.addEventListener("click", choose, { signal: life.signal });
+  root.addEventListener(
+    "keydown",
+    (event) => {
+      if ((event.key !== "Enter" && event.key !== " ") || !(event.target as Element).matches("li[data-filter]")) return;
+      event.preventDefault();
+      choose(event);
+    },
+    { signal: life.signal },
+  );
+
+  root.addEventListener(
+    "scroll",
+    (event) => {
+      const el = event.target as Element;
+      if (!el.matches(".history-tops .history-bars") || el.childElementCount < top) return;
+      if (el.scrollTop + el.clientHeight < el.scrollHeight - el.clientHeight) return;
+      top = el.childElementCount + TOP_PAGE;
+      void load();
+    },
+    { capture: true, signal: life.signal },
+  );
 
   const set = (next: RangeExpr) => {
     range = next;
