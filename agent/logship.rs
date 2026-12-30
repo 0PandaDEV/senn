@@ -1,18 +1,12 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
-    process::Stdio,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use futures::StreamExt;
-use serde_json::Value;
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    sync::mpsc,
-    task::JoinSet,
-};
+use tokio::{sync::mpsc, task::JoinSet};
 
 use crate::{
     docker, handlers,
@@ -21,7 +15,6 @@ use crate::{
 use handlers::Ctx;
 
 const FILE: &str = "log-cursors.json";
-const JOURNAL: &str = "journal";
 const PAUSED: &str = "paused";
 const SINCE: &str = "since";
 const BACKFILL: u32 = 1000;
@@ -82,12 +75,7 @@ async fn ship(
     let read: Read = Arc::new(Mutex::new(saved.clone()));
     let (tx, mut rx) = mpsc::channel::<Item>(QUEUE);
     let mut readers = JoinSet::new();
-    readers.spawn(containers(ctx.clone(), read, tx.clone()));
-    let since = saved
-        .get(SINCE)
-        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
-        .map(|t| t.as_second());
-    readers.spawn(journal(saved.get(JOURNAL).cloned(), since, tx));
+    readers.spawn(containers(ctx.clone(), read, tx));
     while let Some(first) = rx.recv().await {
         tokio::time::sleep(GATHER).await;
         let mut bytes = first.line.msg.len();
@@ -275,117 +263,5 @@ async fn follow(ctx: Arc<Ctx>, c: ContainerInfo, name: String, read: Read, tx: m
                 .expect("cursor lock")
                 .insert(key.clone(), stamp.to_string());
         }
-    }
-}
-
-fn field(entry: &Value, key: &str) -> Option<String> {
-    match entry.get(key)? {
-        Value::String(s) => Some(s.clone()),
-        Value::Array(bytes) => {
-            let bytes: Vec<u8> = bytes
-                .iter()
-                .filter_map(|b| b.as_u64().map(|b| b as u8))
-                .collect();
-            Some(String::from_utf8_lossy(&bytes).into_owned())
-        }
-        _ => None,
-    }
-}
-
-fn journal_item(entry: &Value) -> Option<Item> {
-    if entry.get("CONTAINER_NAME").is_some() {
-        return None;
-    }
-    let cursor = field(entry, "__CURSOR")?;
-    let micros: i64 = field(entry, "__REALTIME_TIMESTAMP")?.parse().ok()?;
-    let t = jiff::Timestamp::from_microsecond(micros).ok()?.to_string();
-    let unit = field(entry, "_SYSTEMD_UNIT").unwrap_or_default();
-    let name = field(entry, "SYSLOG_IDENTIFIER")
-        .or_else(|| field(entry, "_COMM"))
-        .unwrap_or_else(|| "system".into());
-    let msg = clean(&field(entry, "MESSAGE")?);
-    if msg.is_empty() {
-        return None;
-    }
-    Some(Item {
-        key: JOURNAL.into(),
-        cursor,
-        line: LogLine {
-            t,
-            source: "host".into(),
-            proxy: proxy(&unit).unwrap_or_default(),
-            name,
-            stack: String::new(),
-            service: unit,
-            msg,
-        },
-    })
-}
-
-async fn journal(mut cursor: Option<String>, since: Option<i64>, tx: mpsc::Sender<Item>) {
-    loop {
-        let mut command = tokio::process::Command::new("journalctl");
-        command.args(["--follow", "--output=json", "--quiet", "--all"]);
-        match (&cursor, since) {
-            (Some(c), _) => command.args(["--no-tail", &format!("--after-cursor={c}")]),
-            (None, Some(s)) => command.args(["--no-tail", &format!("--since=@{s}")]),
-            (None, None) => command.arg(format!("--lines={BACKFILL}")),
-        };
-        let child = command
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn();
-        let mut child = match child {
-            Ok(child) => child,
-            Err(e) => {
-                tracing::warn!("host logs are not collected, journalctl failed: {e}");
-                return;
-            }
-        };
-        let Some(stdout) = child.stdout.take() else {
-            return;
-        };
-        let mut lines = BufReader::new(stdout).lines();
-        let mut got = false;
-        while let Ok(Some(line)) = lines.next_line().await {
-            let Some(item) = serde_json::from_str(&line)
-                .ok()
-                .and_then(|v| journal_item(&v))
-            else {
-                continue;
-            };
-            got = true;
-            cursor = Some(item.cursor.clone());
-            if tx.send(item).await.is_err() {
-                return;
-            }
-        }
-        if !got && child.wait().await.is_ok_and(|s| !s.success()) {
-            cursor = None;
-        }
-        tokio::time::sleep(RETRY).await;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::journal_item;
-
-    #[test]
-    fn only_the_system_unit_marks_a_host_line_as_proxy() {
-        let entry = |unit: &str| {
-            serde_json::json!({
-                "__CURSOR": "c",
-                "__REALTIME_TIMESTAMP": "1800000000000000",
-                "_SYSTEMD_UNIT": unit,
-                "SYSLOG_IDENTIFIER": "nginx",
-                "MESSAGE": "x",
-            })
-        };
-        let proxy = |unit| journal_item(&entry(unit)).unwrap().line.proxy;
-        assert_eq!(proxy("nginx.service"), "nginx");
-        assert_eq!(proxy("user@1000.service"), "");
-        assert_eq!(proxy("session-3.scope"), "");
     }
 }

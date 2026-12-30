@@ -152,7 +152,7 @@ fn agent_from_row(r: &SqliteRow) -> AgentRecord {
             self_update: r.get::<i64, _>("self_update") != 0,
             update_cron: r.get("update_cron"),
             self_update_cron: r.get("self_update_cron"),
-            collect_logs: r.get::<i64, _>("collect_logs") != 0,
+            collect_logs: true,
         },
         last_seen: r.get("last_seen"),
         info: info.and_then(|i| serde_json::from_str(&i).ok()),
@@ -240,7 +240,7 @@ pub async fn create_agent(
     let secret = random_token(32);
     let created = now();
     sqlx::query(
-        "INSERT INTO agent (id, name, secret_hash, created, update_interval_secs, auto_update, default_policy, collect_logs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agent (id, name, secret_hash, created, update_interval_secs, auto_update, default_policy) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(name)
@@ -249,7 +249,6 @@ pub async fn create_agent(
     .bind(config.update_interval_secs as i64)
     .bind(config.auto_update as i64)
     .bind(config.policy_default())
-    .bind(config.collect_logs as i64)
     .execute(pool())
     .await
     .map_err(db_error)?;
@@ -296,7 +295,7 @@ pub async fn set_agent_settings(
     address: Option<&str>,
 ) -> Option<AgentRecord> {
     sqlx::query(
-        "UPDATE agent SET name = ?, update_interval_secs = ?, auto_update = ?, default_policy = ?, address = ?, channel = ?, self_update = ?, update_cron = ?, self_update_cron = ?, collect_logs = ? WHERE id = ?",
+        "UPDATE agent SET name = ?, update_interval_secs = ?, auto_update = ?, default_policy = ?, address = ?, channel = ?, self_update = ?, update_cron = ?, self_update_cron = ? WHERE id = ?",
     )
     .bind(name)
     .bind(config.update_interval_secs as i64)
@@ -307,7 +306,6 @@ pub async fn set_agent_settings(
     .bind(config.self_update as i64)
     .bind(&config.update_cron)
     .bind(&config.self_update_cron)
-    .bind(config.collect_logs as i64)
     .bind(id)
     .execute(pool())
     .await

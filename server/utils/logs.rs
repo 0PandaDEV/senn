@@ -81,6 +81,7 @@ pub async fn ingest(host: &str, lines: Vec<LogLine>) -> bool {
     let mut counts = Counts::default();
     let body: Vec<String> = lines
         .into_iter()
+        .filter(|line| line.source == "container")
         .map(|line| {
             let mut fields = row(host, line);
             if fields.contains_key("kind") {

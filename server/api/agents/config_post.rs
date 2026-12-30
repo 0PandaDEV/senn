@@ -42,9 +42,6 @@ pub async fn update(cx: &Cx, Json(body): Json<Value>) -> Result<Response> {
     if let Some(on) = body.get("selfUpdate").and_then(Value::as_bool) {
         cfg.self_update = on;
     }
-    if let Some(on) = body.get("collectLogs").and_then(Value::as_bool) {
-        cfg.collect_logs = on;
-    }
     for (key, slot) in [
         ("updateCron", &mut cfg.update_cron),
         ("selfUpdateCron", &mut cfg.self_update_cron),
