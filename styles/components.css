@@ -96,6 +96,37 @@
   }
 }
 
+.skeleton {
+  height: var(--control-h);
+  min-width: var(--control-h);
+  border-radius: calc(0.375rem * var(--k));
+  background: var(--element-hover);
+  animation: busy-fade 1.2s ease-in-out infinite;
+}
+
+[data-loading] .editor-view::after {
+  --bar: linear-gradient(var(--element-hover) 0 0);
+  content: "";
+  position: absolute;
+  inset: 1rem;
+  background:
+    var(--bar) 0 0 / 30% 0.75rem,
+    var(--bar) 0 1.25rem / 55% 0.75rem,
+    var(--bar) 0 2.5rem / 45% 0.75rem,
+    var(--bar) 0 3.75rem / 70% 0.75rem,
+    var(--bar) 0 5rem / 40% 0.75rem,
+    var(--bar) 0 6.25rem / 60% 0.75rem;
+  background-repeat: no-repeat;
+  animation: busy-fade 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton,
+  [data-loading] .editor-view::after {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .button[data-busy]::after {
     animation-duration: 2s;

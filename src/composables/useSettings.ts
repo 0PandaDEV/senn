@@ -8,8 +8,14 @@ function service(url: string, services: Record<string, string>): string {
   return services[scheme] ?? "unknown";
 }
 
+const mounted = new WeakMap<HTMLFormElement, AbortController>();
+
 function mount(form: HTMLFormElement) {
   form.dataset.bound = "1";
+  mounted.get(form)?.abort();
+  const life = new AbortController();
+  mounted.set(form, life);
+  const { signal } = life;
   const hidden = form.querySelector<HTMLInputElement>('input[name="targets"]')!;
   const list = form.querySelector<HTMLElement>("[data-targets]")!;
   const services: Record<string, string> = JSON.parse(form.dataset.services || "{}");
@@ -35,21 +41,26 @@ function mount(form: HTMLFormElement) {
 
   const boxes = () => [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
   const snapshot = () => ({ targets: hidden.value, on: boxes().filter((b) => b.checked).map((b) => b.name) });
-  const draft = drafts.read<ReturnType<typeof snapshot>>("form:notify");
-  if (draft) {
-    hidden.value = draft.targets;
-    for (const box of boxes()) box.checked = draft.on.includes(box.name);
-    window.toast("Showing notification changes that are not saved yet");
-  }
+  const load = async () => {
+    const response = await fetch("/api/settings/notify", { credentials: "same-origin", signal });
+    if (!response.ok) throw new Error(await apiError(response));
+    hidden.value = ((await response.json()) as { targets: string }).targets;
+    const draft = drafts.read<ReturnType<typeof snapshot>>("form:notify");
+    if (draft) {
+      hidden.value = draft.targets;
+      for (const box of boxes()) box.checked = draft.on.includes(box.name);
+      window.toast("Showing notification changes that are not saved yet");
+    }
+    render(hidden.value.split("\n").map((v) => v.trim()).filter(Boolean));
+    form.inert = false;
+  };
   const keep = () => drafts.write("form:notify", snapshot());
-  form.addEventListener("input", keep);
-  form.addEventListener("change", keep);
+  form.addEventListener("input", keep, { signal });
+  form.addEventListener("change", keep, { signal });
   form.addEventListener("senn:stored", (event) => {
     const sent = (event as CustomEvent<Record<string, string>>).detail;
     if (sent.targets === hidden.value && boxes().every((b) => b.checked === b.name in sent)) drafts.drop("form:notify");
-  });
-
-  render(hidden.value.split("\n").map((v) => v.trim()).filter(Boolean));
+  }, { signal });
 
   list.addEventListener("input", (event) => {
     const input = (event.target as HTMLElement).closest<HTMLInputElement>(".target-url");
@@ -59,7 +70,7 @@ function mount(form: HTMLFormElement) {
     badge.textContent = name || "new";
     badge.classList.toggle("bad", name === "unknown" || name === "?");
     sync();
-  });
+  }, { signal });
 
   form.addEventListener("click", (event) => {
     const t = event.target as HTMLElement;
@@ -93,9 +104,12 @@ function mount(form: HTMLFormElement) {
       sync();
       hidden.dispatchEvent(new Event("change", { bubbles: true }));
     }
-  });
+  }, { signal });
 
-  form.addEventListener("submit", sync, true);
+  form.addEventListener("submit", sync, { capture: true, signal });
+  load().catch((error: Error) => {
+    if (!signal.aborted) window.toast(error.message);
+  });
 }
 
 document.addEventListener("change", (event) => {

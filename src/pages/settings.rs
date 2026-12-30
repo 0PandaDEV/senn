@@ -68,6 +68,11 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
             .collect::<std::collections::HashMap<_, _>>(),
     )
     .unwrap_or_default();
+    let targets = cfg
+        .targets
+        .lines()
+        .filter(|url| !url.trim().is_empty())
+        .count();
     let me = state::profile().await;
     let on = |key: &str| match key {
         "agent_offline" => cfg.agent_offline,
@@ -138,7 +143,7 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                     </form>
                     </div>
                 </section></div>
-                <form id="settings-form" class="settings" data-api="/api/settings/notify" data-success="Notification settings saved" data-autosave="" data-settings="" data-services=(services)>
+                <form id="settings-form" class="settings" data-api="/api/settings/notify" data-success="Notification settings saved" data-autosave="" data-settings="" data-services=(services) inert=(true)>
                     <section class="settings-card">
                         <header class="settings-head">
                             <div>
@@ -151,8 +156,16 @@ pub async fn settings(cx: &Cx) -> Result<impl View> {
                             </label>
                         </header>
                         <div class="settings-body">
-                        <input type="hidden" name="targets" value=(cfg.targets.clone())>
-                        <div class="targets" data-targets=""></div>
+                        <input type="hidden" name="targets" value="">
+                        <div class=(if targets == 0 { "targets empty" } else { "targets" }) data-targets="">
+                            for _ in 0..targets {
+                                <div class="target">
+                                    <span class="skeleton"></span>
+                                    <span class="skeleton"></span>
+                                    <span class="skeleton"></span>
+                                </div>
+                            }
+                        </div>
                         <div class="targets-actions">
                             <button type="button" class="button" data-target-add="">
                                 icon(name: Icon::Plus)
