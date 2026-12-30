@@ -139,6 +139,7 @@
 .table-wrap {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: none;
 
   @media (max-width: 860px) {
     overflow: visible;
@@ -822,6 +823,7 @@ pre.code {
   border-radius: calc(6px * var(--k));
   padding: var(--space-16);
   overflow-x: auto;
+  scrollbar-width: none;
   white-space: pre;
   user-select: all;
 }

@@ -110,9 +110,14 @@
     z-index: 1;
     display: block;
     pointer-events: none;
+    right: anchor(right);
+    width: 0.375rem;
 
     i {
       position: absolute;
+      top: 0;
+      right: 0;
+      width: 0.375rem;
       display: block;
       pointer-events: auto;
       touch-action: none;
@@ -132,32 +137,6 @@
     &[data-on] i {
       opacity: 1;
     }
-
-    &[data-axis="y"] {
-      right: anchor(right);
-      width: 0.375rem;
-
-      i {
-        top: 0;
-        right: 0;
-        width: 0.375rem;
-      }
-    }
-
-    &[data-axis="x"] {
-      bottom: anchor(bottom);
-      height: 0.375rem;
-
-      i {
-        bottom: 0;
-        left: 0;
-        height: 0.375rem;
-      }
-    }
-  }
-
-  .tabbar ~ .scroll-rail[data-axis="x"] {
-    bottom: calc(anchor(bottom) - 0.375rem);
   }
 }
 

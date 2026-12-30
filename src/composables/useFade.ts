@@ -2,9 +2,7 @@ const SELECTOR = ".sidebar-main, .log-list, .logs-body, .jobs-body, .files-entri
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
 const LINGER = 900;
 
-type Rail = { bar: HTMLElement; axis: "x" | "y" };
-
-const rails = new WeakMap<HTMLElement, Rail[]>();
+const rails = new WeakMap<HTMLElement, HTMLElement>();
 const owners = new WeakMap<Node, HTMLElement>();
 const hovered = new WeakSet<Element>();
 const timers = new WeakMap<HTMLElement, number>();
@@ -12,44 +10,40 @@ const dirty = new Set<HTMLElement>();
 let queued = false;
 let count = 0;
 
-const position = (el: HTMLElement, axis: Rail["axis"]) => (axis === "y" ? el.scrollTop : el.scrollLeft);
+const thumb = (bar: HTMLElement) => bar.firstElementChild as HTMLElement;
 
-const thumb = (rail: Rail) => rail.bar.firstElementChild as HTMLElement;
-
-function extent(el: HTMLElement, rail: Rail) {
-  const vertical = rail.axis === "y";
+function extent(el: HTMLElement) {
   const style = getComputedStyle(el);
-  const start = parseFloat(vertical ? style.paddingTop : style.paddingLeft);
-  const end = parseFloat(vertical ? style.paddingBottom : style.paddingRight);
-  const size = vertical ? el.scrollHeight : el.scrollWidth;
-  const view = vertical ? el.clientHeight : el.clientWidth;
+  const start = parseFloat(style.paddingTop);
+  const end = parseFloat(style.paddingBottom);
+  const size = el.scrollHeight;
+  const view = el.clientHeight;
   const track = view - start - end;
   const length = Math.max(2 * rem(), (track * view) / size);
-  const offset = size > view ? ((track - length) * position(el, rail.axis)) / (size - view) : 0;
-  return { vertical, style, start, end, size, view, track, length, offset };
+  const offset = size > view ? ((track - length) * el.scrollTop) / (size - view) : 0;
+  return { style, start, end, size, view, track, length, offset };
 }
 
-function move(el: HTMLElement, rail: Rail) {
-  const { vertical, length, offset } = extent(el, rail);
-  const grip = thumb(rail);
-  grip.style[vertical ? "height" : "width"] = `${length}px`;
-  grip.style.transform = vertical ? `translateY(${offset}px)` : `translateX(${offset}px)`;
+function move(el: HTMLElement, bar: HTMLElement) {
+  const { length, offset } = extent(el);
+  const grip = thumb(bar);
+  grip.style.height = `${length}px`;
+  grip.style.transform = `translateY(${offset}px)`;
 }
 
-function place(el: HTMLElement, rail: Rail) {
-  const { bar, axis } = rail;
-  const { vertical, style, start, end, size, view } = extent(el, rail);
-  const clipped = axis === "y" ? style.overflowY : style.overflowX;
-  const scrolls = el.offsetHeight > 0 && size - view > 1 && clipped !== "visible";
+function place(el: HTMLElement, bar: HTMLElement) {
+  const { style, start, end, size, view } = extent(el);
+  const scrolls = el.offsetHeight > 0 && size - view > 1 && style.overflowY !== "visible";
   if (bar.hidden === scrolls) bar.hidden = !scrolls;
   if (!scrolls) return;
-  bar.style[vertical ? "top" : "left"] = `calc(anchor(${vertical ? "top" : "left"}) + ${start}px)`;
-  bar.style[vertical ? "bottom" : "right"] = `calc(anchor(${vertical ? "bottom" : "right"}) + ${end}px)`;
-  move(el, rail);
+  bar.style.top = `calc(anchor(top) + ${start}px)`;
+  bar.style.bottom = `calc(anchor(bottom) + ${end}px)`;
+  move(el, bar);
 }
 
 function show(el: HTMLElement) {
-  for (const rail of rails.get(el) ?? []) rail.bar.toggleAttribute("data-on", hovered.has(el) || hovered.has(thumb(rail)) || timers.has(el));
+  const bar = rails.get(el);
+  bar?.toggleAttribute("data-on", hovered.has(el) || hovered.has(thumb(bar)) || timers.has(el));
 }
 
 function linger(el: HTMLElement) {
@@ -76,19 +70,17 @@ function watch(el: HTMLElement, target: HTMLElement) {
 }
 
 function measure(el: HTMLElement) {
-  const found = rails.get(el);
-  if (!found) return;
+  const bar = rails.get(el);
+  if (!bar) return;
   if (!el.hasAttribute("data-fade")) {
     el.setAttribute("data-fade", "");
-    el.style.setProperty("anchor-name", found[0].bar.style.getPropertyValue("position-anchor"));
+    el.style.setProperty("anchor-name", bar.style.getPropertyValue("position-anchor"));
   }
-  for (const rail of found) {
-    if (rail.bar.parentElement !== el.parentElement) el.after(rail.bar);
-    place(el, rail);
-  }
+  if (bar.parentElement !== el.parentElement) el.after(bar);
+  place(el, bar);
 }
 
-const remove = (el: HTMLElement) => rails.get(el)?.forEach((r) => r.bar.remove());
+const remove = (el: HTMLElement) => rails.get(el)?.remove();
 
 function flush() {
   queued = false;
@@ -110,30 +102,25 @@ const sizer = new ResizeObserver((entries) => {
   for (const entry of entries) mark(entry.target as HTMLElement);
 });
 
-function rail(el: HTMLElement, axis: Rail["axis"], name: string): Rail {
+function rail(el: HTMLElement, name: string) {
   const bar = document.createElement("scroll-rail");
   bar.className = "scroll-rail";
-  bar.dataset.axis = axis;
   bar.dataset.client = "";
   bar.setAttribute("aria-hidden", "true");
   const grip = document.createElement("i");
   bar.append(grip);
   bar.style.setProperty("position-anchor", name);
-  const made: Rail = { bar, axis };
   owners.set(bar, el);
   watch(el, grip);
   grip.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     grip.setPointerCapture(event.pointerId);
-    const vertical = axis === "y";
-    const from = vertical ? event.clientY : event.clientX;
-    const scrolled = position(el, axis);
-    const { size, view, track, length } = extent(el, made);
+    const from = event.clientY;
+    const scrolled = el.scrollTop;
+    const { size, view, track, length } = extent(el);
     const ratio = (size - view) / Math.max(1, track - length);
     const drag = (next: PointerEvent) => {
-      const value = scrolled + ((vertical ? next.clientY : next.clientX) - from) * ratio;
-      if (vertical) el.scrollTop = value;
-      else el.scrollLeft = value;
+      el.scrollTop = scrolled + (next.clientY - from) * ratio;
     };
     const stop = () => {
       grip.removeEventListener("pointermove", drag);
@@ -150,7 +137,7 @@ function rail(el: HTMLElement, axis: Rail["axis"], name: string): Rail {
     },
     { passive: false },
   );
-  return made;
+  return bar;
 }
 
 function track(el: HTMLElement) {
@@ -158,7 +145,7 @@ function track(el: HTMLElement) {
   const name = `--scroll-${++count}`;
   el.style.setProperty("anchor-name", name);
   el.setAttribute("data-fade", "");
-  rails.set(el, [rail(el, "y", name), rail(el, "x", name)]);
+  rails.set(el, rail(el, name));
   el.addEventListener("input", () => mark(el));
   watch(el, el);
   sizer.observe(el);
@@ -196,9 +183,9 @@ document.addEventListener(
   (event) => {
     const el = event.target;
     if (!(el instanceof HTMLElement)) return;
-    const found = rails.get(el);
-    if (!found) return;
-    for (const r of found) if (!r.bar.hidden) move(el, r);
+    const bar = rails.get(el);
+    if (!bar) return;
+    if (!bar.hidden) move(el, bar);
     linger(el);
   },
   true,
