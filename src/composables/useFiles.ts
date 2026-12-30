@@ -46,8 +46,14 @@ function kind(name: string, dir: boolean): string {
   return "other";
 }
 
+const mounted = new WeakMap<HTMLElement, AbortController>();
+
 function mount(el: HTMLElement) {
   el.dataset.bound = "1";
+  mounted.get(el)?.abort();
+  const life = new AbortController();
+  mounted.set(el, life);
+  const { signal } = life;
   const agent = el.dataset.agent!;
   const root = el.dataset.root ?? "";
   const abs = (el.dataset.abs ?? "").replace(/\/$/, "");
@@ -59,25 +65,6 @@ function mount(el: HTMLElement) {
   let dirty = false;
   let base = "";
   const key = (path: string) => `file:${agent}/${path}`;
-  el.classList.add("files");
-  el.innerHTML = `
-    <div class="files-list">
-      <div class="files-crumbs" data-mid></div>
-      <div class="files-tools">
-        <button type="button" class="button" data-act="new-file">New file</button>
-        <button type="button" class="button" data-act="new-dir">New folder</button>
-      </div>
-      <div class="files-entries"></div>
-    </div>
-    <div class="files-editor">
-      <div class="files-head">
-        <span class="files-name muted" data-mid>No file open</span>
-        <span class="files-dirty" title="Unsaved changes" aria-label="Unsaved changes" hidden></span>
-        <button type="button" class="button primary" data-act="save" disabled>Save</button>
-      </div>
-      <div class="files-text"></div>
-      <pre class="files-error" hidden></pre>
-    </div>`;
   const crumbs = el.querySelector<HTMLElement>(".files-crumbs")!;
   const entries = el.querySelector<HTMLElement>(".files-entries")!;
   const text = new Editor();
@@ -110,7 +97,7 @@ function mount(el: HTMLElement) {
     envs.set(root, Promise.resolve(vars));
     if (open && !open.endsWith("/.env")) text.setVars(vars);
   };
-  document.addEventListener("senn:env", onEnv);
+  document.addEventListener("senn:env", onEnv, { signal });
   const name = el.querySelector<HTMLElement>(".files-name")!;
   const flag = el.querySelector<HTMLElement>(".files-dirty")!;
   const save = el.querySelector<HTMLButtonElement>("[data-act=save]")!;
@@ -238,7 +225,7 @@ function mount(el: HTMLElement) {
     base = detail.content;
     text.value = detail.content;
   };
-  document.addEventListener("senn:saved", onSaved);
+  document.addEventListener("senn:saved", onSaved, { signal });
 
   el.addEventListener("click", async (event) => {
     const t = event.target as HTMLElement;
@@ -339,7 +326,7 @@ function mount(el: HTMLElement) {
         window.toast((e as Error).message);
       }
     }
-  });
+  }, { signal });
 
   text.onInput(() => {
     if (!open) return;
@@ -355,7 +342,19 @@ function mount(el: HTMLElement) {
     }
   });
 
-  void list(true);
+  const loaded = () => delete el.dataset.loading;
+  const state = el.dataset.state ? (JSON.parse(el.dataset.state) as { entries: Entry[] }) : null;
+  if (!state) {
+    void list(true).finally(loaded);
+    return;
+  }
+  children.set(root, state.entries);
+  draw();
+  const unsaved = drafts.under(root ? key(root) : key(""))[0]?.slice(key("").length);
+  const compose = state.entries.find((e) => COMPOSE.includes(e.name));
+  const first = unsaved ?? (compose && join(root, compose.name));
+  if (first) void openFile(first).finally(loaded);
+  else loaded();
 }
 
 function scan() {

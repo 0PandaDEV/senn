@@ -7,7 +7,7 @@ use topcoat::{
 
 use crate::{
     app::{PageMeta, meta},
-    components::host_head::host_head,
+    components::{host_head::host_head, panels::files_panel},
     composables::use_host::load,
     layouts::shell::shell,
 };
@@ -23,7 +23,7 @@ pub async fn files(cx: &Cx) -> Result<impl View> {
                 host_head(host: &host)
                 if host.online {
                     <p class="muted path-note">"Everything inside " <code>(dir.clone())</code> " on this host."</p>
-                    <div data-files="" data-agent=(id.clone()) data-root="" data-abs=(dir.clone())></div>
+                    files_panel(agent: id.clone(), root: String::new(), abs: dir.clone())
                 }
             </div>
         )

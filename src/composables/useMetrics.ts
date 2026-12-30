@@ -15,6 +15,7 @@ type Sample = {
 };
 type Series = { labels: Record<string, string>; points: Point[] };
 type Reply = { step: number; series: Series[] };
+type State = { graphs: ChartDef[]; from: number; to: number; replies: (Reply[] | null)[] | null };
 
 const PALETTE = ["#7aa7ff", "#46c27f", "#e3a857", "#d98fb4", "#6ccbd9", "#c58ae0", "#b5c46c", "#f0706d"];
 const STEPS = [1, 2, 3, 5, 6, 10, 15, 20, 30, 60, 120, 180, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400];
@@ -22,108 +23,6 @@ const RAW_RANGE = 900;
 const POINT_WIDTH = 1.5;
 const LIVE_STEP = 60;
 const KEY = "senn:range";
-
-const d = (id: string, metric: string, label: string, extra: Partial<Def> = {}): Def => ({ id, metric, label, ...extra });
-const host = (name: string) => `senn_host_${name}`;
-const ctr = (name: string) => `senn_container_${name}`;
-const chart = (group: string, title: string, unit: Unit, defs: Def[], hint?: string): ChartDef => ({ group, title, unit, hint, defs });
-const log2 = (def: ChartDef): ChartDef => ({ ...def, log: true });
-const mirror = (def: ChartDef): ChartDef => ({ ...def, mirror: true });
-const PSI = "Pressure stall info is off in this kernel. Boot with psi=1 to enable it.";
-const by = (label: string): Partial<Def> => ({ by: label });
-const bits = (extra: Partial<Def> = {}): Partial<Def> => ({ scale: 8, ...extra });
-
-const SETS: Record<string, ChartDef[]> = {
-  host: [
-    chart("CPU", "CPU", "percent", [d("cpu", host("cpu_percent"), "CPU")]),
-    chart("CPU", "Load average", "number", [d("l1", host("load1"), "1 min"), d("l5", host("load5"), "5 min"), d("l15", host("load15"), "15 min")]),
-    chart("CPU", "CPU breakdown", "percent", [
-      d("user", host("cpu_user_percent"), "User"),
-      d("system", host("cpu_system_percent"), "System"),
-      d("iowait", host("cpu_iowait_percent"), "I/O wait"),
-      d("steal", host("cpu_steal_percent"), "Steal"),
-      d("irq", host("cpu_irq_percent"), "IRQ"),
-    ]),
-    chart("CPU", "Pressure", "percent", [
-      d("pc", host("pressure_cpu_percent"), "CPU"),
-      d("pm", host("pressure_memory_percent"), "Memory"),
-      d("pmf", host("pressure_memory_full_percent"), "Memory (full)"),
-      d("pi", host("pressure_io_percent"), "I/O"),
-      d("pif", host("pressure_io_full_percent"), "I/O (full)"),
-    ], PSI),
-    chart("Memory", "Memory", "bytes", [
-      d("used", host("mem_used_bytes"), "Used"),
-      d("cached", host("mem_cached_bytes"), "Cached"),
-      d("buffers", host("mem_buffers_bytes"), "Buffers"),
-      d("free", host("mem_free_bytes"), "Free"),
-      d("total", host("mem_total_bytes"), "Total", { dashed: true }),
-    ]),
-    chart("Memory", "Swap", "bytes", [d("used", host("swap_used_bytes"), "Used"), d("total", host("swap_total_bytes"), "Total", { dashed: true })]),
-    chart("Memory", "Swap activity", "rate", [d("in", host("swap_in_bytes_per_second"), "Swap in"), d("out", host("swap_out_bytes_per_second"), "Swap out")]),
-    chart("Disk", "Disk usage", "bytes", [d("used", host("disk_used_bytes"), "Used"), d("total", host("disk_total_bytes"), "Total", { dashed: true })]),
-    mirror(chart("Disk", "Disk throughput", "rate", [d("read", host("io_read_bytes_per_second"), "Read"), d("write", host("io_write_bytes_per_second"), "Write")])),
-    log2(chart("Disk", "Disk operations", "ops", [d("read", host("io_read_ops_per_second"), "Reads"), d("write", host("io_write_ops_per_second"), "Writes")])),
-    chart("Disk", "Disk busy", "percent", [d("busy", host("io_busy_percent"), "Busiest disk")]),
-    mirror(chart("Network", "Network traffic", "bits", [d("rx", host("net_rx_bytes_per_second"), "In", bits()), d("tx", host("net_tx_bytes_per_second"), "Out", bits())])),
-    log2(chart("Network", "Network packets", "ops", [d("rx", host("net_rx_packets_per_second"), "In"), d("tx", host("net_tx_packets_per_second"), "Out")])),
-    log2(chart("Network", "Network errors and drops", "ops", [d("rx", host("net_rx_errors_per_second"), "In"), d("tx", host("net_tx_errors_per_second"), "Out")])),
-    log2(chart("System", "Processes", "number", [
-      d("total", host("processes_total"), "Total"),
-      d("running", host("processes_running"), "Running"),
-      d("blocked", host("processes_blocked"), "Blocked"),
-    ])),
-    chart("System", "TCP connections", "number", [d("tcp", host("tcp_connections"), "In use")]),
-    chart("System", "Open files", "number", [d("files", host("open_files"), "File handles")]),
-    log2(chart("System", "Context switches and interrupts", "ops", [d("ctx", host("context_switches_per_second"), "Context switches"), d("irq", host("interrupts_per_second"), "Interrupts")])),
-    chart("System", "Temperature", "celsius", [d("temp", host("temperature_celsius"), "Hottest sensor")], "This host exposes no temperature sensor."),
-    chart("System", "Uptime", "duration", [d("up", host("uptime_seconds"), "Uptime")]),
-    chart("Docker", "Containers", "count", [d("running", ctr("running"), "Running", by("sum")), d("stopped", ctr("running"), "Not running", by("stopped"))]),
-    chart("Docker", "Restarting containers", "count", [d("restarting", ctr("restarting"), "Restarting", by("sum"))]),
-    log2(chart("Docker", "Docker objects", "count", [
-      d("images", host("docker_images"), "Images"),
-      d("volumes", host("docker_volumes"), "Volumes"),
-      d("networks", host("docker_networks"), "Networks"),
-    ])),
-    chart("Docker", "Image storage", "bytes", [d("size", host("docker_images_bytes"), "Images")]),
-    chart("Per container", "Container CPU", "percent", [d("cpu", ctr("cpu_percent"), "CPU", by("container"))]),
-    chart("Per container", "Container memory", "bytes", [d("mem", ctr("mem_bytes"), "Memory", by("container"))]),
-    chart("Per container", "Container memory of limit", "percent", [d("memp", ctr("mem_percent"), "Memory", by("container"))]),
-    chart("Per container", "Container network in", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits(by("container")))]),
-    chart("Per container", "Container network out", "bits", [d("tx", ctr("net_tx_bytes_per_second"), "Out", bits(by("container")))]),
-    chart("Per container", "Container disk read", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read", by("container"))]),
-    chart("Per container", "Container disk write", "rate", [d("write", ctr("io_write_bytes_per_second"), "Write", by("container"))]),
-    log2(chart("Per container", "Container processes", "number", [d("pids", ctr("pids"), "Processes", by("container"))])),
-  ],
-  stack: [
-    chart("Resources", "CPU", "percent", [d("cpu", ctr("cpu_percent"), "CPU", by("service"))]),
-    log2(chart("Resources", "CPU throttling", "ops", [d("thr", ctr("cpu_throttled_per_second"), "Throttled periods", by("service"))])),
-    chart("Resources", "Memory", "bytes", [d("mem", ctr("mem_bytes"), "Memory", by("service"))]),
-    log2(chart("Resources", "Processes", "number", [d("pids", ctr("pids"), "Processes", by("service"))])),
-    mirror(chart("Network", "Network traffic", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits(by("sum"))), d("tx", ctr("net_tx_bytes_per_second"), "Out", bits(by("sum")))])),
-    log2(chart("Network", "Network packets", "ops", [d("rx", ctr("net_rx_packets_per_second"), "In", by("sum")), d("tx", ctr("net_tx_packets_per_second"), "Out", by("sum"))])),
-    mirror(chart("Disk", "Disk throughput", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read", by("sum")), d("write", ctr("io_write_bytes_per_second"), "Write", by("sum"))])),
-    log2(chart("Disk", "Disk operations", "ops", [d("read", ctr("io_read_ops_per_second"), "Reads", by("sum")), d("write", ctr("io_write_ops_per_second"), "Writes", by("sum"))])),
-    chart("State", "Containers", "count", [d("running", ctr("running"), "Running", by("sum")), d("stopped", ctr("running"), "Not running", by("stopped"))]),
-    chart("State", "Health checks", "count", [d("ok", ctr("healthy"), "Healthy", by("sum")), d("bad", ctr("healthy"), "Unhealthy", by("stopped"))]),
-    chart("State", "Restarting containers", "count", [d("restarting", ctr("restarting"), "Restarting", by("sum"))]),
-  ],
-  container: [
-    chart("Resources", "CPU", "percent", [d("cpu", ctr("cpu_percent"), "CPU")]),
-    log2(chart("Resources", "CPU throttling", "ops", [d("thr", ctr("cpu_throttled_per_second"), "Throttled periods")])),
-    chart("Resources", "Memory", "bytes", [d("mem", ctr("mem_bytes"), "Memory"), d("limit", ctr("mem_limit_bytes"), "Limit", { dashed: true })]),
-    chart("Resources", "Memory of limit", "percent", [d("memp", ctr("mem_percent"), "Memory")]),
-    log2(chart("Resources", "Processes", "number", [d("pids", ctr("pids"), "Processes")])),
-    mirror(chart("Network", "Network traffic", "bits", [d("rx", ctr("net_rx_bytes_per_second"), "In", bits()), d("tx", ctr("net_tx_bytes_per_second"), "Out", bits())])),
-    log2(chart("Network", "Network packets", "ops", [d("rx", ctr("net_rx_packets_per_second"), "In"), d("tx", ctr("net_tx_packets_per_second"), "Out")])),
-    mirror(chart("Disk", "Disk throughput", "rate", [d("read", ctr("io_read_bytes_per_second"), "Read"), d("write", ctr("io_write_bytes_per_second"), "Write")])),
-    log2(chart("Disk", "Disk operations", "ops", [d("read", ctr("io_read_ops_per_second"), "Reads"), d("write", ctr("io_write_ops_per_second"), "Writes")])),
-    chart("State", "State", "count", [
-      d("running", ctr("running"), "Running"),
-      d("restarting", ctr("restarting"), "Restarting"),
-      d("healthy", ctr("healthy"), "Healthy"),
-    ]),
-  ],
-};
 
 type Slot = { chart: Chart; def: ChartDef; lines: Map<string, Line>; order: string[]; visible: boolean; onScreen: boolean; dirty: boolean; loaded: boolean; blank: boolean; step: number };
 
@@ -208,7 +107,7 @@ class Panel {
 
   constructor(
     readonly el: HTMLElement,
-    private kind: string,
+    kind: string,
     private host: string,
     name: string,
   ) {
@@ -217,7 +116,9 @@ class Panel {
     this.range = saved.range;
     this.refresh = saved.refresh;
     el.classList.add("metrics");
-    this.build();
+    const state = el.dataset.state ? (JSON.parse(el.dataset.state) as State) : null;
+    this.build(state?.graphs ?? []);
+    if (state?.replies) this.seed(state.from, state.to, state.replies);
     this.unlisten = window.onLive((m) => {
       if (m.t === "sample") this.append(m as unknown as Sample);
       else if (m.t === "open" && this.isLive() && this.refresh !== "off") void this.load();
@@ -271,6 +172,7 @@ class Panel {
   }
 
   private remember() {
+    document.cookie = `senn_range=${encodeURIComponent(this.range.from)}~${encodeURIComponent(this.range.to)};path=/;max-age=31536000;samesite=lax`;
     try {
       sessionStorage.setItem(KEY, JSON.stringify({ range: this.range, refresh: this.refresh }));
     } catch {
@@ -318,7 +220,16 @@ class Panel {
     this.set(this.fixed(end - length * 2, end));
   }
 
-  private build() {
+  private seed(from: number, to: number, replies: (Reply[] | null)[]) {
+    this.slots.forEach((slot, index) => {
+      const found = replies[index];
+      if (!found?.length) return;
+      this.apply(slot, found, from, to, found[0]!.step);
+      slot.loaded = true;
+    });
+  }
+
+  private build(graphs: ChartDef[]) {
     this.el.replaceChildren();
     this.picker = new TimePicker(this.range, this.refresh);
     this.picker.onRange = (range) => this.set(range);
@@ -337,7 +248,7 @@ class Panel {
     grid.className = "chart-grid";
     this.el.append(bar, grid);
     let group = "";
-    for (const def of SETS[this.kind] ?? []) {
+    for (const def of graphs) {
       if (def.group !== group) {
         group = def.group;
         const heading = document.createElement("h3");
@@ -398,7 +309,7 @@ class Panel {
     this.query = { from, to, step, signal: abort.signal };
     for (const slot of this.slots) {
       slot.dirty = true;
-      if (!slot.lines.size) slot.chart.note("Loading");
+      if (!slot.lines.size && !slot.loaded) slot.chart.note("Loading");
     }
     await Promise.all(this.slots.filter((slot) => slot.visible).map((slot) => this.fill(slot)));
   }
@@ -427,39 +338,7 @@ class Panel {
     try {
       const replies = await Promise.all(slot.def.defs.map((d) => this.fetchDef(d, from, to, step, signal)));
       if (signal.aborted) return;
-      const lines = new Map<string, Line>();
-      const order: string[] = [];
-      let used = step;
-      slot.def.defs.forEach((def, index) => {
-        const reply = replies[index]!;
-        used = Math.max(used, reply.step);
-        const scale = def.scale ?? 1;
-        const grouped = def.by !== undefined && !["sum", "count", "stopped"].includes(def.by);
-        const sorted = grouped
-          ? [...reply.series].sort((a, b) => (a.labels[def.by!] ?? "").localeCompare(b.labels[def.by!] ?? ""))
-          : reply.series.slice(0, 1);
-        sorted.forEach((series, i) => {
-          const key = grouped ? (series.labels[def.by!] ?? "") : "";
-          const id = `${def.id}:${key}`;
-          const points = series.points.map((p) => [p[0], p[1] * scale, p[2] * scale, p[3] * scale] as Point);
-          const name = grouped ? key || "(none)" : def.label;
-          lines.set(id, { id, label: name, color: PALETTE[(grouped ? i : index) % PALETTE.length]!, points, dashed: def.dashed });
-          order.push(id);
-        });
-      });
-      for (const id of order) {
-        const previous = slot.lines.get(id);
-        if (previous?.hidden) lines.get(id)!.hidden = true;
-      }
-      slot.lines = lines;
-      slot.order = order;
-      this.span = { from, to, step: this.query?.step ?? used };
-      slot.step = used;
-      const has = [...lines.values()].some((l) => l.points.length);
-      slot.blank = !has;
-      slot.chart.note(null);
-      slot.chart.empty(has ? null : (slot.def.hint ?? "No data in this range"));
-      slot.chart.setLines([...lines.values()], this.spanOf(slot));
+      this.apply(slot, replies, from, to, step);
     } catch (error) {
       if (signal.aborted) return;
       slot.lines = new Map();
@@ -467,6 +346,42 @@ class Panel {
       slot.chart.setLines([], { from, to, step });
       slot.chart.note((error as Error).message);
     }
+  }
+
+  private apply(slot: Slot, replies: Reply[], from: number, to: number, step: number) {
+    const lines = new Map<string, Line>();
+    const order: string[] = [];
+    let used = step;
+    slot.def.defs.forEach((def, index) => {
+      const reply = replies[index]!;
+      used = Math.max(used, reply.step);
+      const scale = def.scale ?? 1;
+      const grouped = def.by !== undefined && !["sum", "count", "stopped"].includes(def.by);
+      const sorted = grouped
+        ? [...reply.series].sort((a, b) => (a.labels[def.by!] ?? "").localeCompare(b.labels[def.by!] ?? ""))
+        : reply.series.slice(0, 1);
+      sorted.forEach((series, i) => {
+        const key = grouped ? (series.labels[def.by!] ?? "") : "";
+        const id = `${def.id}:${key}`;
+        const points = series.points.map((p) => [p[0], p[1] * scale, p[2] * scale, p[3] * scale] as Point);
+        const name = grouped ? key || "(none)" : def.label;
+        lines.set(id, { id, label: name, color: PALETTE[(grouped ? i : index) % PALETTE.length]!, points, dashed: def.dashed });
+        order.push(id);
+      });
+    });
+    for (const id of order) {
+      const previous = slot.lines.get(id);
+      if (previous?.hidden) lines.get(id)!.hidden = true;
+    }
+    slot.lines = lines;
+    slot.order = order;
+    this.span = { from, to, step: this.query?.step ?? used };
+    slot.step = used;
+    const has = [...lines.values()].some((l) => l.points.length);
+    slot.blank = !has;
+    slot.chart.note(null);
+    slot.chart.empty(has ? null : (slot.def.hint ?? "No data in this range"));
+    slot.chart.setLines([...lines.values()], this.spanOf(slot));
   }
 
   private append(sample: Sample) {
@@ -544,6 +459,11 @@ function run() {
   for (const el of document.querySelectorAll<HTMLElement>("[data-metrics]:not([data-bound])")) {
     if (el.closest("[hidden]")) continue;
     el.dataset.bound = "1";
+    for (const panel of [...panels]) {
+      if (panel.el !== el) continue;
+      panel.destroy();
+      panels.delete(panel);
+    }
     panels.add(new Panel(el, el.dataset.metrics!, el.dataset.host!, el.dataset.name ?? ""));
   }
 }

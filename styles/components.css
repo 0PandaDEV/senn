@@ -789,6 +789,7 @@ input[type="checkbox"] {
     gap: var(--space-4);
 
     button {
+      height: var(--control-h);
       border: 1px solid var(--border);
       cursor: pointer;
       font: inherit;
@@ -877,7 +878,7 @@ pre.code {
 .tabbar {
   --fade-x: var(--space-16);
   position: relative;
-  left: calc(-1 * var(--fade-x));
+  justify-self: center;
   display: flex;
   gap: var(--space-8);
   min-width: 0;
@@ -1369,7 +1370,23 @@ pre.code {
 }
 
 select[data-select]:not([data-enhanced]) {
-  visibility: hidden;
+  appearance: none;
+  field-sizing: content;
+  width: auto;
+  max-width: min(12rem, 100%);
+  overflow: hidden;
+  padding-right: calc(var(--space-16) + 14px);
+}
+
+select.env-file-pick:not([data-enhanced]) {
+  flex: 1;
+  field-sizing: fixed;
+  max-width: none;
+}
+
+select[data-select^="ghost"]:not([data-enhanced]) {
+  border-color: transparent;
+  background: none;
 }
 
 .select {
@@ -1542,146 +1559,6 @@ select[data-select]:not([data-enhanced]) {
 
 .env-file-select {
   flex: 1;
-}
-
-.logs-page {
-  display: grid;
-  grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
-  gap: var(--space-16);
-  align-items: start;
-
-  @media (max-width: 860px) {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .log-picker {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-    max-height: var(--fit-h, 70vh);
-    overflow: hidden;
-    background: var(--element);
-    border: 1px solid var(--border);
-    border-radius: calc(6px * var(--k) + var(--space-8) + 1px);
-
-    .log-list {
-      --fade: var(--space-8);
-      display: grid;
-      flex: 1;
-      align-content: start;
-      gap: var(--space-4);
-      min-height: 0;
-      overflow-y: auto;
-      padding: var(--space-8);
-      padding-bottom: calc(var(--space-8) + var(--fit-pad, 0px));
-      scroll-padding-block: var(--fade);
-      mask-image: linear-gradient(transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
-    }
-
-    @media (max-width: 860px) {
-      max-height: none;
-      overflow: visible;
-      padding: var(--space-4);
-
-      .log-list {
-        overflow: visible;
-        padding: 0;
-        mask-image: none;
-      }
-
-      &:not(.open) .log-group {
-        display: none;
-      }
-
-      &.open .log-picker-toggle .icon {
-        transform: rotate(-90deg);
-      }
-    }
-  }
-
-  .log-picker-toggle {
-    display: none;
-
-    @media (max-width: 860px) {
-      display: flex;
-      align-items: center;
-      gap: var(--space-8);
-      height: var(--control-h);
-      padding: 0 var(--space-8);
-      border: 0;
-      border-radius: calc(6px * var(--k));
-      background: none;
-      color: var(--text);
-      font: inherit;
-      line-height: 16px;
-      cursor: pointer;
-
-      > span:first-child {
-        flex: 1;
-        text-align: left;
-      }
-
-      .icon {
-        transform: rotate(90deg);
-        transition: transform 0.15s;
-        color: var(--text-muted);
-      }
-    }
-  }
-
-  .log-group {
-    display: grid;
-    gap: var(--space-4);
-  }
-
-  .log-group-head {
-    display: flex;
-    align-items: center;
-    padding: var(--space-8) var(--space-8) var(--space-4);
-    border: 0;
-    background: none;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: var(--text-sm);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    text-align: left;
-    cursor: pointer;
-    transition: var(--hover-transition);
-
-    &:hover {
-      color: var(--text);
-    }
-  }
-
-  .log-item {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-8);
-    height: var(--control-h);
-    padding: 0 var(--space-8);
-    line-height: 16px;
-    border-radius: calc(6px * var(--k));
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition: var(--hover-transition);
-
-    &:hover {
-      background: var(--element-hover);
-      color: var(--text);
-    }
-
-    &:has(input:checked) {
-      color: var(--text);
-    }
-
-    .log-item-name {
-      overflow-x: clip;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-  }
 }
 
 .settings-card.account {

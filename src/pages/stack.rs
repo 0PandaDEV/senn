@@ -11,6 +11,7 @@ use crate::{
         badges::{ports, state_pill, usage},
         host_head::host_head,
         metrics_panel::metrics_panel,
+        panels::{env_panel, files_panel, log_panel},
         ui::{
             button::{api_button, job_button},
             icon::{Icon, icon},
@@ -20,7 +21,7 @@ use crate::{
     },
     composables::use_host::{Usage, load, stack_issues, stack_summary},
     layouts::shell::shell,
-    server::utils::params,
+    server::utils::{auth::read_cookie, params},
 };
 
 #[page("/hosts/{agent}/stacks/{stack}", with(meta("Stack · Senn")), with(PageMeta { public: false }))]
@@ -45,6 +46,9 @@ pub async fn stack(cx: &Cx) -> Result<impl View> {
             .unwrap_or_default(),
     );
     let base = format!("/api/hosts/{id}/stacks/{name}");
+    let tab = read_cookie(cx, "senn_tab")
+        .filter(|t| ["services", "edit", "files", "metrics", "logs"].contains(&t.as_str()))
+        .unwrap_or_else(|| "services".into());
     let updates = host.stack_updates(&name);
     let all = containers.iter().collect::<Vec<_>>();
     let used = Usage::sum(&all);
@@ -90,14 +94,14 @@ pub async fn stack(cx: &Cx) -> Result<impl View> {
                 </div>
 
                 <div class="tabbar" data-tabs="">
-                    <button type="button" class="active" data-tab="services">"Services"</button>
-                    <button type="button" data-tab="edit">"Edit"</button>
-                    <button type="button" data-tab="files">"Files"</button>
-                    <button type="button" data-tab="metrics">"Metrics"</button>
-                    <button type="button" data-tab="logs">"Logs"</button>
+                    <button type="button" class=((tab == "services").then_some("active")) data-tab="services">"Services"</button>
+                    <button type="button" class=((tab == "edit").then_some("active")) data-tab="edit">"Edit"</button>
+                    <button type="button" class=((tab == "files").then_some("active")) data-tab="files">"Files"</button>
+                    <button type="button" class=((tab == "metrics").then_some("active")) data-tab="metrics">"Metrics"</button>
+                    <button type="button" class=((tab == "logs").then_some("active")) data-tab="logs">"Logs"</button>
                 </div>
 
-                <section data-pane="services">
+                <section data-pane="services" hidden=(tab != "services")>
                 <div data-live="services">
                     if containers.is_empty() {
                         <section class="empty small"><p>"Nothing is deployed. Press Up to create the containers."</p></section>
@@ -138,17 +142,17 @@ pub async fn stack(cx: &Cx) -> Result<impl View> {
                     }
                 </div>
                 </section>
-                <section data-pane="edit" hidden=(true)>
-                    <div data-env="" data-agent=(id.clone()) data-stack=(name.clone()) data-dir=(host.stack_dir(&name)) data-compose=(info.as_ref().map(|i| i.file.clone()).unwrap_or_default())></div>
+                <section data-pane="edit" hidden=(tab != "edit")>
+                    env_panel(agent: id.clone(), stack: name.clone(), dir: host.stack_dir(&name), compose: info.as_ref().map(|i| i.file.clone()).unwrap_or_default())
                 </section>
-                <section data-pane="files" hidden=(true)>
-                    <div data-files="" data-agent=(id.clone()) data-root=(name.clone()) data-abs=(host.stacks_dir())></div>
+                <section data-pane="files" hidden=(tab != "files")>
+                    files_panel(agent: id.clone(), root: name.clone(), abs: host.stacks_dir())
                 </section>
-                <section data-pane="metrics" hidden=(true)>
+                <section data-pane="metrics" hidden=(tab != "metrics")>
                     metrics_panel(kind: "stack", host: id.as_str(), name: name.as_str())
                 </section>
-                <section data-pane="logs" hidden=(true)>
-                    <div data-logs=(format!("/api/hosts/{id}/logs?stack={name}")) data-multi=""></div>
+                <section data-pane="logs" hidden=(tab != "logs")>
+                    log_panel(agent: id.as_str(), url: format!("/api/hosts/{id}/logs?stack={name}"), stack: Some(name.clone()))
                 </section>
             </div>
         )

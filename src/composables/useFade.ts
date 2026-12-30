@@ -1,4 +1,4 @@
-const SELECTOR = ".sidebar-main, .log-list, .logs-body, .jobs-body, .files-entries, .files-error, .tp-list, .history-bars, .select-list, .complete-list, .dialog-body, .editor-input, .tabs, .tabbar, .jobs-tabs, .chart-stats";
+const SELECTOR = ".sidebar-main, .logs-body, .jobs-body, .files-entries, .files-error, .tp-list, .history-bars, .select-list, .complete-list, .dialog-body, .editor-input";
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
 const LINGER = 900;
 

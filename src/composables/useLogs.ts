@@ -3,6 +3,7 @@ import { apiError, escapeHtml, stripAnsi } from "./useStream.js";
 import { formatAbs } from "./useTimeRange.js";
 
 const MAX_LINES = 5000;
+export const SOURCE_WIDTH = 48;
 const MORE = 500;
 const PALETTE = ["#6cc4a1", "#e0a458", "#7aa7e0", "#d98fb4", "#b5c46c", "#c58ae0", "#6ccbd9", "#e07a6c"];
 
@@ -64,15 +65,12 @@ function structured(text: string): { cls: string; html: string } | null {
   const name = typeof data.logger === "string" ? data.logger : "";
   if (name) delete data.logger;
   const cls = levelOf(lvl);
-  let html = "";
-  if (lvl) html += `<span class="lvl ${cls}">${escapeHtml(lvl.toLowerCase())}</span>`;
-  if (name) html += `<span class="logger">${escapeHtml(name)}</span>`;
-  if (msg) html += `<span class="msg">${highlight(msg)}</span>`;
-  const rest = Object.entries(data)
-    .map(([k, v]) => `<span class="kv"><i>${escapeHtml(k)}=</i>${highlight(scalar(v))}</span>`)
-    .join(" ");
-  if (rest) html += rest;
-  return { cls, html };
+  const parts: string[] = [];
+  if (lvl) parts.push(`<span class="lvl ${cls}">${escapeHtml(lvl.toLowerCase())}</span>`);
+  if (name) parts.push(`<span class="logger">${escapeHtml(name)}</span>`);
+  if (msg) parts.push(`<span class="msg">${highlight(msg)}</span>`);
+  for (const [k, v] of Object.entries(data)) parts.push(`<span class="kv"><i>${escapeHtml(k)}=</i>${highlight(scalar(v))}</span>`);
+  return { cls, html: parts.join(" ") };
 }
 
 const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)";
@@ -127,6 +125,16 @@ export function logRow(stamp: string, label: string, text: string): HTMLElement 
   return row;
 }
 
+document.addEventListener("click", (event) => {
+  const row = (event.target as Element).closest?.(".logs-body > .log");
+  if (!row || getSelection()?.isCollapsed === false) return;
+  if (!row.classList.toggle("open")) return;
+  const pin = row.closest(".logs")?.querySelector<HTMLInputElement>(".logs-follow");
+  if (!pin?.checked) return;
+  pin.checked = false;
+  pin.dispatchEvent(new Event("change", { bubbles: true }));
+});
+
 const exact = (at: string) => at.replace(/(?:\.(\d+))?Z$/, (_, fraction = "") => `.${fraction.padEnd(9, "0")}Z`);
 
 type Stored = { full: boolean; lines: { _time: string; _msg: string }[] };
@@ -138,16 +146,13 @@ function mount(el: HTMLElement) {
   const url = el.dataset.logs!;
   const multi = el.hasAttribute("data-multi");
   const store = el.dataset.store;
-  el.classList.add("logs");
-  el.innerHTML = `
-    <div class="logs-bar">
-      <input type="search" class="logs-filter" placeholder="Filter" aria-label="Filter">
-      <button type="button" class="button logs-older">Load older</button>
-      <label class="check inline"><input type="checkbox" class="logs-follow" checked><span>Follow</span></label>
-      <label class="check inline"><input type="checkbox" class="logs-time" checked><span>Time</span></label>
-      <span class="logs-status muted"></span>
-    </div>
-    <div class="logs-body" tabindex="0"></div>`;
+  for (const v of viewers) {
+    if (v.el !== el) continue;
+    v.stop();
+    viewers.delete(v);
+  }
+  const life = new AbortController();
+  const { signal } = life;
   const body = el.querySelector<HTMLElement>(".logs-body")!;
   const filter = el.querySelector<HTMLInputElement>(".logs-filter")!;
   const follow = el.querySelector<HTMLInputElement>(".logs-follow")!;
@@ -157,6 +162,8 @@ function mount(el: HTMLElement) {
   let widest = 0;
   body.classList.toggle("hide-time", !time.checked);
 
+  let primed = false;
+  let catching = false;
   let source: EventSource;
   let retry = 0;
   let stale = false;
@@ -164,8 +171,8 @@ function mount(el: HTMLElement) {
   let fed = false;
   let drained = false;
   const make = (at: string, label: string, text: string) => {
-    if (label && label.length > widest && widest < 20) {
-      widest = Math.min(20, label.length);
+    if (label && label.length > widest && widest < SOURCE_WIDTH) {
+      widest = Math.min(SOURCE_WIDTH, label.length);
       body.style.setProperty("--src-w", `${widest}ch`);
     }
     const row = logRow(at && localTime(at), label, text.replaceAll("\r", ""));
@@ -200,8 +207,14 @@ function mount(el: HTMLElement) {
   const onLine = (event: Event) => {
     if (status.textContent !== "live") status.textContent = "live";
     const row = build((event as MessageEvent<string>).data);
+    if (stale && primed) {
+      stale = false;
+      primed = false;
+      catching = true;
+    }
     if (stale) {
       stale = false;
+      catching = false;
       const last = newest();
       seen = !multi && row.dataset.at && row.dataset.at <= last ? last : "";
       if (!seen && (multi || fed)) {
@@ -211,6 +224,7 @@ function mount(el: HTMLElement) {
       }
     }
     fed = true;
+    if (catching && row.dataset.at && shown(row)) return;
     if (seen && row.dataset.at) {
       const at = row.dataset.at;
       if (at < seen || (at === seen && shown(row))) return;
@@ -324,6 +338,14 @@ function mount(el: HTMLElement) {
     clearTimeout(retry);
     retry = window.setTimeout(connect, 3000);
   };
+  const ready = [...body.querySelectorAll<HTMLElement>(".log")].map((row) =>
+    make(row.dataset.at ?? "", row.dataset.from ?? "", row.querySelector(".message")?.textContent ?? ""),
+  );
+  if (ready.length) {
+    body.replaceChildren(...ready);
+    fed = true;
+    primed = true;
+  }
   status.textContent = "connecting";
   connect();
 
@@ -333,25 +355,27 @@ function mount(el: HTMLElement) {
       (row as HTMLElement).hidden = !!needle && !row.textContent!.toLowerCase().includes(needle);
     }
     end.snap();
-  });
-  time.addEventListener("change", () => body.classList.toggle("hide-time", !time.checked));
-  older.addEventListener("click", () => void loadOlder());
+  }, { signal });
+  time.addEventListener("change", () => body.classList.toggle("hide-time", !time.checked), { signal });
+  older.addEventListener("click", () => void loadOlder(), { signal });
   const end = tail(body, (value) => (follow.checked = value));
   if (store) {
     let top = 0;
     body.addEventListener("scroll", () => {
       if (body.scrollTop < top && body.scrollTop < body.clientHeight && !follow.checked) void loadOlder();
       top = body.scrollTop;
-    });
+    }, { signal });
     body.addEventListener("wheel", (event) => {
       if (event.deltaY < 0 && body.scrollTop === 0) void loadOlder();
-    }, { passive: true });
+    }, { passive: true, signal });
   }
-  follow.addEventListener("change", () => end.set(follow.checked));
+  follow.addEventListener("change", () => end.set(follow.checked), { signal });
+  end.set(follow.checked);
 
   viewers.add({
     el,
     stop() {
+      life.abort();
       clearTimeout(retry);
       source.close();
       history?.close();

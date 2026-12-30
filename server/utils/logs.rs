@@ -147,7 +147,8 @@ impl Filter {
             .filter_map(|(key, value)| value.as_ref().map(|v| format!("{{{key}={}}}", quote(v))))
             .collect();
         if let Some(name) = &self.name {
-            parts.push(format!("name:={}", quote(name)));
+            let list: Vec<String> = name.split(',').map(quote).collect();
+            parts.push(format!("name:in({})", list.join(",")));
         }
         if let Some(code) = &self.country {
             parts.push(format!("country:={}", quote(code)));
@@ -222,21 +223,9 @@ pub async fn search(
     Ok(found)
 }
 
-pub async fn names(
-    filter: &Filter,
-    traffic: bool,
-    from: f64,
-    to: f64,
-) -> Result<Vec<String>, String> {
+pub async fn names(filter: &Filter, from: f64, to: f64) -> Result<Vec<String>, String> {
     let form = [
-        (
-            "query",
-            if traffic {
-                format!("{} kind:=http", filter.query())
-            } else {
-                filter.query()
-            },
-        ),
+        ("query", format!("{} kind:=http", filter.query())),
         ("field", "name".to_string()),
         ("start", format!("{from:.9}")),
         ("end", format!("{to:.9}")),
@@ -251,6 +240,22 @@ pub async fn names(
         .collect();
     names.sort();
     Ok(names)
+}
+
+pub async fn containers(
+    filter: &Filter,
+    from: f64,
+    to: f64,
+) -> Result<Vec<(String, String)>, String> {
+    let query = format!("{} | stats by (stack, name) count() total", filter.query());
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_string();
+    let mut found: Vec<(String, String)> = rows(query, from, format!("{to:.9}"), None)
+        .await?
+        .iter()
+        .map(|row| (text(row, "stack"), text(row, "name")))
+        .collect();
+    found.sort_by(|a, b| (a.0.is_empty(), a).cmp(&(b.0.is_empty(), b)));
+    Ok(found)
 }
 
 async fn range(query: String, from: f64, to: f64, step: u64) -> Result<Value, String> {

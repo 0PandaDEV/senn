@@ -4,5 +4,7 @@ pub mod host_head;
 pub mod jobs;
 pub mod metrics_panel;
 pub mod node_card;
+pub mod panels;
+pub mod time_bar;
 pub mod ui;
 pub mod used_by;

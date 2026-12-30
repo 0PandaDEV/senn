@@ -10,7 +10,7 @@ use crate::{
         nav::nav,
     },
     components::{avatar::avatar, host_head::host_select},
-    server::utils::{auth::read_cookie, hub, state},
+    server::utils::{auth::read_cookie, hub, jobs, state},
 };
 
 #[component]
@@ -42,13 +42,12 @@ pub async fn shell(
         .map(|a| a.name.clone())
         .unwrap_or_default();
     let counts = hub::peek(&current).map(|s| (s.stacks.len(), s.containers.len()));
-    let tabs: [(&str, &str, Icon, Option<usize>); 7] = [
+    let tabs: [(&str, &str, Icon, Option<usize>); 6] = [
         ("stacks", "Stacks", Icon::Layers, counts.map(|c| c.0)),
         ("containers", "Containers", Icon::Box, counts.map(|c| c.1)),
         ("images", "Images", Icon::Package, None),
         ("volumes", "Volumes", Icon::HardDrive, None),
         ("networks", "Networks", Icon::Network, None),
-        ("logs", "Logs", Icon::Terminal, None),
         ("files", "Files", Icon::Folder, None),
     ];
     Ok(view! {
@@ -65,7 +64,7 @@ pub async fn shell(
                 if !current.is_empty() {
                     host_select(current: current.clone(), variant: "right")
                 }
-                <button type="button" class="activity-toggle" data-jobs-open="" data-client="" aria-label="Activity" hidden=(true)>
+                <button type="button" class="activity-toggle" data-jobs-open="" data-client="" aria-label="Activity" hidden=(!jobs::any())>
                     <i class="jobs-dot"></i>
                     <span class="num done" hidden=(true)></span>
                     <span class="num failed" hidden=(true)></span>
@@ -89,7 +88,7 @@ pub async fn shell(
                         </a>
                         <a (nav(cx, "/logs")) class=(if section == "logs" { "active" } else { "" })>
                             icon(name: Icon::Terminal)
-                            "Log search"
+                            "Logs"
                         </a>
                         <a (nav(cx, "/traffic")) class=(if section == "traffic" { "active" } else { "" })>
                             icon(name: Icon::Network)
@@ -124,7 +123,7 @@ pub async fn shell(
                     }
                 </div>
                 <div class="sidebar-foot">
-                    <button type="button" class="activity-toggle" data-jobs-open="" data-client="" hidden=(true)>
+                    <button type="button" class="activity-toggle" data-jobs-open="" data-client="" hidden=(!jobs::any())>
                         <i class="jobs-dot"></i>
                         <span class="activity-label">"Activity"</span>
                         <span class="num done" hidden=(true)></span>

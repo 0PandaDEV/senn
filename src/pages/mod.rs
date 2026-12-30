@@ -5,7 +5,6 @@ pub mod history;
 pub mod host;
 pub mod index;
 pub mod login;
-pub mod logs;
 pub mod node;
 pub mod resources;
 pub mod settings;

@@ -11,6 +11,7 @@ use crate::{
         badges::{ports, state_pill, usage},
         host_head::{host_head, update_check},
         metrics_panel::metrics_panel,
+        panels::log_panel,
         ui::{
             button::{api_button, job_button},
             icon::{Icon, icon},
@@ -21,7 +22,7 @@ use crate::{
     composables::use_host::{Usage, load},
     layouts::shell::shell,
     proto::stable_name,
-    server::utils::{logs, params},
+    server::utils::{auth::read_cookie, logs, params},
 };
 
 #[page("/hosts/{agent}/containers", with(meta("Containers · Senn")), with(PageMeta { public: false }))]
@@ -109,6 +110,7 @@ pub async fn container(cx: &Cx) -> Result<impl View> {
             .find(|c| c.id.starts_with(&cid) || c.name == cid)
             .cloned()
     });
+    let logged = read_cookie(cx, "senn_tab").is_some_and(|t| t == "logs");
     if host.online && host.state.is_some() && found.is_none() {
         None::<()>.ok_or_not_found()?;
     }
@@ -134,14 +136,14 @@ pub async fn container(cx: &Cx) -> Result<impl View> {
                         </div>
                     </div>
                     <div class="tabbar" data-tabs="">
-                        <button type="button" class="active" data-tab="metrics">"Metrics"</button>
-                        <button type="button" data-tab="logs">"Logs"</button>
+                        <button type="button" class=((!logged).then_some("active")) data-tab="metrics">"Metrics"</button>
+                        <button type="button" class=(logged.then_some("active")) data-tab="logs">"Logs"</button>
                     </div>
-                    <section data-pane="metrics">
+                    <section data-pane="metrics" hidden=(logged)>
                         metrics_panel(kind: "container", host: id.as_str(), name: c.name.as_str())
                     </section>
-                    <section data-pane="logs" hidden=(true)>
-                        <div data-logs=(format!("/api/hosts/{id}/logs?container={}", c.id)) data-store=(logs::enabled().then(|| format!("/api/logs/search?host={id}&source=container&name={}", stable_name(&c.name))))></div>
+                    <section data-pane="logs" hidden=(!logged)>
+                        log_panel(agent: id.as_str(), url: format!("/api/hosts/{id}/logs?container={}", c.id), store: logs::enabled().then(|| format!("/api/logs/search?host={id}&source=container&name={}", stable_name(&c.name))), container: Some(c.id.clone()))
                     </section>
                 } else {
                     <h2 class="crumbs">

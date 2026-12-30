@@ -87,7 +87,7 @@
   .chart-stats {
     --fade-x: var(--pad);
     position: relative;
-    left: calc(-1 * var(--pad));
+    justify-self: center;
     grid-row: 3;
     align-self: end;
     display: flex;

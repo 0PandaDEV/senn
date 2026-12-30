@@ -3,7 +3,7 @@ import type { ChartOptions, Line, Point } from "./useChart.js";
 import { follow } from "./useFollow.js";
 import type { Follow } from "./useFollow.js";
 import { morph } from "./useLive.js";
-import { logRow } from "./useLogs.js";
+import { SOURCE_WIDTH, logRow } from "./useLogs.js";
 import { worldMap } from "./useMap.js";
 import { apiError, escapeHtml, stripAnsi } from "./useStream.js";
 import { TimePicker, formatAbs, isNow, resolve } from "./useTimeRange.js";
@@ -12,7 +12,7 @@ import type { RangeExpr, Refresh } from "./useTimeRange.js";
 type Row = { _time: string; _msg: string; host: string; name: string; stack?: string; service?: string; source: string };
 type Series = { metric: Record<string, string>; values: [number, string][] };
 type Slice = { _time: string; class?: string; total: string };
-type Top = { value: string; hits: string; host?: string; service?: string };
+type Top = { value: string; hits: string };
 type Traffic = {
   from: number;
   to: number;
@@ -20,19 +20,15 @@ type Traffic = {
   classes: Slice[];
   timing: Series[];
   volume: Slice[];
-  hours: Slice[];
-  totals: Record<string, string> | null;
-  tops: { key: string; title: string; items: Top[] }[];
+  countries: Top[];
 };
+type Stored = { _time: string; host: string; name: string; _msg: string };
 
 const PAGE = 500;
 const TOP_PAGE = 100;
 const STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 21600, 43200, 86400];
 const CLASSES: [string, string][] = [["1xx", "#c58ae0"], ["2xx", "#46c27f"], ["3xx", "#7aa7ff"], ["4xx", "#e3a857"], ["5xx", "#f0706d"]];
-
-const SHARES = ["#7aa7ff", "#46c27f", "#e3a857", "#d98fb4", "#6ccbd9", "#c58ae0", "#b5c46c", "#f0706d"];
 const TIMINGS: [string, string][] = [["p50", "#7aa7ff"], ["p75", "#46c27f"], ["p95", "#e3a857"], ["p99", "#c58ae0"], ["max", "#f0706d"]];
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const FILTERS: Record<string, string> = { country: "Country", client: "Visitor", path: "Path", vhost: "Domain", ua: "User agent" };
 
 const seconds = () => Date.now() / 1000;
@@ -55,63 +51,6 @@ for (let a = 65; a <= 90; a++) {
   }
 }
 
-type Bar = { value: string; label: string; hits: number };
-
-function barList(title: string, key: string, items: Bar[], total: number, chosen: string | undefined): string {
-  const rows = items
-    .map(
-      (i) =>
-        `<li role="button" tabindex="0" aria-pressed="${i.value === chosen}" data-filter="${key}" data-value="${escapeHtml(i.value)}" title="${escapeHtml(i.label)}" style="--share:${total ? (i.hits / total) * 100 : 0}%"><span>${escapeHtml(i.label)}</span><b class="num">${formatValue(i.hits, "count")}</b></li>`,
-    )
-    .join("");
-  return `<section class="history-card" data-card="${key}" data-key="${key}"><header><h3>${escapeHtml(title)}</h3><span class="muted">Requests</span></header><ul class="history-bars">${rows}</ul></section>`;
-}
-
-const card = (title: string, note: string, body: string) =>
-  `<section class="history-card" data-key="${escapeHtml(title)}"><header><h3>${escapeHtml(title)}</h3><span class="muted">${note}</span></header>${body}</section>`;
-
-function statusColor(code: string, rank: number): string {
-  const base = CLASSES.find(([cls]) => cls[0] === code[0])?.[1] ?? "#8d8986";
-  return `color-mix(in srgb, ${base}, #000 ${Math.min(rank * 22, 66)}%)`;
-}
-
-function donut(title: string, items: { label: string; hits: number; color: string }[], total: number): string {
-  const rest = total - items.reduce((sum, i) => sum + i.hits, 0);
-  const all = rest > 0 ? [...items, { label: "Other", hits: rest, color: "#8d8986" }] : items;
-  let at = 0;
-  const stops = all.map((i) => `${i.color} ${at}% ${(at += total ? (i.hits / total) * 100 : 0)}%`).join(", ");
-  const rows = all
-    .map(
-      (i) =>
-        `<li title="${escapeHtml(i.label)}"><i style="background:${i.color}"></i><span>${escapeHtml(i.label)}</span><small class="num">${total ? Math.round((i.hits / total) * 100) : 0}%</small><b class="num">${formatValue(i.hits, "count")}</b></li>`,
-    )
-    .join("");
-  return card(title, "Requests", `<div class="history-donut"><div class="donut"><i style="background:conic-gradient(${stops || "var(--element-hover) 0 100%"})"></i><b class="num">${formatValue(total, "count")}</b></div><ul>${rows}</ul></div>`);
-}
-
-function heatmap(hours: Slice[]): string {
-  const grid = DAYS.map(() => new Array<number>(24).fill(0));
-  for (const h of hours) {
-    const date = new Date(h._time);
-    grid[(date.getDay() + 6) % 7]![date.getHours()]! += Number(h.total);
-  }
-  const max = Math.max(1, ...grid.flat());
-  const rows = grid
-    .map(
-      (row, day) =>
-        `<span>${DAYS[day]}</span>${row.map((n, hour) => `<i title="${DAYS[day]} ${String(hour).padStart(2, "0")}:00 · ${n} requests" style="--heat:${n ? 15 + (n / max) * 85 : 0}%"></i>`).join("")}`,
-    )
-    .join("");
-  const axis = [0, 6, 12, 18].map((h) => `<small>${String(h).padStart(2, "0")}:00</small>`).join("");
-  return card("Busiest hours", "Requests by weekday and hour", `<div class="history-heat">${rows}<span></span>${axis}</div>`);
-}
-
-function fill(el: HTMLElement, html: string) {
-  const next = el.cloneNode(false) as HTMLElement;
-  next.innerHTML = html;
-  morph(el, next);
-}
-
 function stamp(time: string): string {
   return formatAbs(Math.floor(Date.parse(time) / 1000));
 }
@@ -125,14 +64,14 @@ function mount(root: HTMLElement) {
   const traffic = root.dataset.history === "traffic";
   const find = <T extends HTMLElement>(name: string) => root.querySelector<T>(`[data-history-${name}]`);
   const host = find<HTMLSelectElement>("host")!;
-  const source = find<HTMLSelectElement>("source");
   const name = find<HTMLSelectElement>("name")!;
   const text = find<HTMLInputElement>("text");
   const out = find("out")!;
+  const part = <T extends HTMLElement>(selector: string) => out.querySelector<T>(selector)!;
   const error = find("error")!;
   const hosts = new Map([...host.options].map((o) => [o.value, o.textContent ?? ""]));
 
-  let range: RangeExpr = { from: traffic ? "now-1h" : "now-24h", to: "now" };
+  let range: RangeExpr = { from: "now-1h", to: "now" };
   let refresh: Refresh = "live";
   let abort: AbortController | null = null;
   let loadedAt = 0;
@@ -142,19 +81,21 @@ function mount(root: HTMLElement) {
   let stale = false;
   let top = TOP_PAGE;
 
-  const picker = new TimePicker(range, refresh);
-  root.querySelector(".metrics-bar")!.prepend(picker.el);
+  const picker = traffic ? new TimePicker(range, refresh) : null;
 
   const picked = new Map<string, string>();
   const chips = document.createElement("div");
   chips.className = "history-picked";
   chips.hidden = true;
-  root.querySelector(".metrics-bar")!.append(chips);
+  if (picker) root.querySelector(".metrics-bar")!.replaceChildren(picker.el, chips);
 
   const span = (): [number, number] => {
+    if (!traffic) return [0, seconds() + 60];
     const now = new Date();
     return [resolve(range.from, false, now) ?? seconds() - 3600, resolve(range.to, true, now) ?? seconds()];
   };
+
+  const chosen = () => [...new Set([...name.selectedOptions].map((o) => o.value).filter(Boolean))];
 
   const params = (from: number, to: number): Record<string, string> => {
     const typed = text!.value.trim();
@@ -163,26 +104,34 @@ function mount(root: HTMLElement) {
       from: String(from),
       to: String(to),
       host: host.value,
-      source: traffic ? "" : source!.value,
-      name: name.value,
+      source: traffic ? "" : "container",
+      name: chosen().join(","),
       q: country ? "" : typed,
       ...Object.fromEntries(picked),
       country: picked.get("country") ?? country,
     };
   };
 
-  const fillNames = async (from: number, to: number, signal: AbortSignal) => {
-    const query = params(from, to);
-    if (traffic) query.traffic = "1";
-    const found = await get<string[]>("/api/logs/names", query, signal);
-    const chosen = name.value;
-    if (chosen && !found.includes(chosen)) found.push(chosen);
-    const key = found.join("\n");
+  const fillNames = (found: (string | [string, string])[]) => {
+    const wanted = chosen();
+    const rows = found.map((row): [string, string] => (typeof row === "string" ? ["", row] : row));
+    for (const value of wanted) if (!rows.some((row) => row[1] === value)) rows.push(["", value]);
+    const key = JSON.stringify(rows);
     if (key === names) return;
     names = key;
-    const first = name.options[0]!;
-    name.replaceChildren(first, ...found.map((n) => new Option(n, n)));
-    name.value = chosen;
+    const groups = new Map<string, HTMLOptionElement[]>();
+    for (const [stack, value] of rows) groups.set(stack, [...(groups.get(stack) ?? []), new Option(value, value)]);
+    const flat = groups.size === 1 && groups.has("");
+    const nodes = [...groups].flatMap(([stack, options]): HTMLElement[] => {
+      if (flat) return options;
+      const group = document.createElement("optgroup");
+      group.label = stack || "Other containers";
+      group.append(...options);
+      return [group];
+    });
+    name.replaceChildren(name.options[0]!, ...nodes);
+    if (name.multiple) for (const o of name.options) o.selected = wanted.includes(o.value);
+    else name.value = wanted[0] ?? "";
   };
 
   let body: HTMLElement;
@@ -192,9 +141,9 @@ function mount(root: HTMLElement) {
   let end: Follow;
   let oldest = "";
   const edge = new Set<string>();
-  const identity = (r: Row) => [r._time, r.host, r.name, r._msg].join("\n");
+  const identity = (r: Stored) => [r._time, r.host, r.name, stripAnsi(r._msg)].join("\n");
 
-  const mark = (rows: Row[]) => {
+  const mark = (rows: Stored[]) => {
     const first = rows[0]?._time;
     if (!first) return;
     if (first !== oldest) edge.clear();
@@ -208,28 +157,36 @@ function mount(root: HTMLElement) {
     return logRow(stamp(r._time), label, stripAnsi(r._msg));
   };
 
-  const buildSearch = () => {
-    out.innerHTML = `
-      <div class="logs">
-        <div class="logs-bar">
-          <button type="button" class="button" data-older hidden>Load older</button>
-          <label class="check inline"><input type="checkbox" class="logs-follow" checked><span>Follow</span></label>
-          <label class="check inline"><input type="checkbox" class="logs-time" checked><span>Time</span></label>
-          <span class="logs-status muted"></span>
-        </div>
-        <div class="logs-body" tabindex="0"></div>
-      </div>`;
-    const box = out.firstElementChild as HTMLElement;
-    body = box.querySelector(".logs-body")!;
-    more = box.querySelector("[data-older]")!;
-    status = box.querySelector(".logs-status")!;
-    body.style.setProperty("--src-w", "20ch");
-    pin = box.querySelector<HTMLInputElement>(".logs-follow")!;
-    const time = box.querySelector<HTMLInputElement>(".logs-time")!;
-    end = follow(body, (value) => (pin.checked = value));
-    pin.addEventListener("change", () => end.set(pin.checked));
-    time.addEventListener("change", () => body.classList.toggle("hide-time", !time.checked));
-    more.addEventListener("click", () => void loadOlder());
+  const fit = () => {
+    const widest = Math.max(8, ...[...body.querySelectorAll(".source")].map((el) => el.textContent!.length));
+    body.style.setProperty("--src-w", `${Math.min(SOURCE_WIDTH, widest)}ch`);
+  };
+
+  const hydrateSearch = () => {
+    body = part(".logs-body");
+    more = part("[data-older]");
+    status = part(".logs-status");
+    pin = part<HTMLInputElement>(".logs-follow");
+    const time = part<HTMLInputElement>(".logs-time");
+    end = follow(body, (value) => {
+      const box = root.querySelector<HTMLInputElement>(".logs-follow");
+      if (box) box.checked = value;
+    });
+    const rows = [...body.querySelectorAll<HTMLElement>("[data-t]")].map((el) => ({
+      _time: el.dataset.t!,
+      host: el.dataset.host!,
+      name: el.dataset.name!,
+      _msg: el.querySelector(".message")?.textContent ?? "",
+      label: el.querySelector(".source")?.textContent ?? "",
+    }));
+    if (rows.length) body.replaceChildren(...rows.map((r) => logRow(stamp(r._time), r.label, r._msg)));
+    fit();
+    mark(rows);
+    end.set(pin.checked);
+    body.classList.toggle("hide-time", !time.checked);
+    pin.addEventListener("change", () => end.set(pin.checked), { signal: life.signal });
+    time.addEventListener("change", () => body.classList.toggle("hide-time", !time.checked), { signal: life.signal });
+    more.addEventListener("click", () => void loadOlder(), { signal: life.signal });
   };
 
   let pressed = false;
@@ -249,10 +206,15 @@ function mount(root: HTMLElement) {
     return true;
   };
 
+  const loadNames = async (from: number, to: number, signal: AbortSignal) => {
+    fillNames(await get<[string, string][]>("/api/logs/names", params(from, to), signal));
+  };
+
   const loadSearch = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
     const reply = await get<{ full: boolean; lines: Row[] }>("/api/logs/search", { ...params(from, to), limit: String(PAGE) }, signal);
     if (held(auto)) return;
     body.replaceChildren(...reply.lines.map(line));
+    fit();
     oldest = "";
     edge.clear();
     mark(reply.lines);
@@ -272,6 +234,7 @@ function mount(root: HTMLElement) {
       const reply = await get<{ full: boolean; lines: Row[] }>("/api/logs/search", { ...params(from, to), until: oldest, limit: String(PAGE) }, current.signal);
       const fresh = reply.lines.filter((r) => !edge.has(identity(r)));
       end.prepend(fresh.map(line));
+      fit();
       mark(reply.lines);
       more.hidden = !reply.full || !fresh.length;
       status.textContent = `${body.childElementCount} lines`;
@@ -283,11 +246,7 @@ function mount(root: HTMLElement) {
   };
 
   const charts: { chart: Chart; lines: (data: Traffic) => Line[] }[] = [];
-  let tiles: HTMLElement;
-  let tops: HTMLElement;
-  let map: HTMLElement;
-  let countries: HTMLElement;
-  let busiest: HTMLElement;
+  let world: ((hits: Map<string, number>) => Promise<void>) | null = null;
 
   const points = (series: Series | undefined, scale: number): Point[] =>
     (series?.values ?? []).map(([t, v]) => [t, Number(v) * scale, Number(v) * scale, Number(v) * scale]);
@@ -302,14 +261,12 @@ function mount(root: HTMLElement) {
     return out;
   };
 
-  const buildTraffic = () => {
-    out.innerHTML = `<div class="history-stats"></div><div class="history-charts"></div><div class="history-busy"></div><div class="history-geo"><div class="history-countries"></div><section class="history-card"><header><h3>Map</h3><a class="muted" href="https://db-ip.com" target="_blank" rel="noreferrer">IP Geolocation by DB-IP</a></header><div class="history-map"><div class="history-zoom"><button type="button" class="button" data-zoom-in aria-label="Zoom in">+</button><button type="button" class="button" data-zoom-out aria-label="Zoom out">−</button><button type="button" class="button" data-zoom-reset>Reset</button></div></div><p class="muted small"></p></section></div><div class="history-tops"></div>`;
-    tiles = out.children[0] as HTMLElement;
-    const grid = out.children[1] as HTMLElement;
-    countries = out.querySelector<HTMLElement>(".history-countries")!;
-    map = out.querySelector<HTMLElement>(".history-geo > section")!;
-    tops = out.querySelector<HTMLElement>(".history-tops")!;
-    busiest = out.querySelector<HTMLElement>(".history-busy")!;
+  const hydrateTraffic = () => {
+    const grid = part(".history-charts");
+    grid.replaceChildren();
+    part(".history-map").querySelector(".history-world")?.remove();
+    const zoom = part(".history-zoom");
+    zoom.replaceWith(zoom.cloneNode(true));
     const add = (options: ChartOptions, lines: (data: Traffic) => Line[]) => {
       const chart = new Chart(grid, options);
       chart.onCursor = (t) => {
@@ -336,70 +293,36 @@ function mount(root: HTMLElement) {
     );
   };
 
-  let world: ((hits: Map<string, number>) => Promise<void>) | null = null;
-
-  const drawMap = async (items: Top[], total: number) => {
-    const hits = new Map(items.map((i) => [i.value, Number(i.hits)]));
-    world ??= worldMap(map.querySelector<HTMLElement>(".history-map")!, countryName, fail, (code) => toggle("country", code));
-    await world(hits);
-    const known = [...hits.values()].reduce((a, b) => a + b, 0);
-    map.querySelector("p")!.textContent = total > known ? `${formatValue(total - known, "count")} requests from local or unknown addresses are not on the map` : "";
-  };
-
-  const loadTraffic = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
-    const step = STEPS.find((s) => s >= (to - from) / 90) ?? 86400;
-    const data = await get<Traffic>("/api/logs/traffic", { ...params(from, to), step: String(step), top: String(top) }, signal);
-    if (held(auto)) return;
-    const totals = data.totals ?? {};
-    const count = (key: string) => Number(totals[key]) || 0;
-    const p95 = Number(totals.p95);
-    const tile = (label: string, value: string, warn = false) => `<div class="stat-tile${warn ? " warn" : ""}"><span>${label}</span><b>${value}</b></div>`;
-    fill(tiles, [
-      tile("Requests", formatValue(count("requests"), "count")),
-      tile("Visitors (IPs)", formatValue(count("clients"), "count")),
-      tile("4xx", formatValue(count("client_errors"), "count"), count("client_errors") > 0),
-      tile("5xx", formatValue(count("server_errors"), "count"), count("server_errors") > 0),
-      tile("Sent", formatValue(count("bytes"), "bytes")),
-      tile("Response p95", totals.p95 && Number.isFinite(p95) ? p95 < 0.001 ? "&lt;1 ms" : `${(p95 * 1000).toFixed(0)} ms` : "–"),
-    ].join(""));
+  const draw = async (source: HTMLElement) => {
+    const json = source.querySelector<HTMLElement>("[data-history-data]")!.dataset.historyData;
+    if (!json) return;
+    const data = JSON.parse(json) as Traffic;
     for (const { chart, lines } of charts) {
       const list = lines(data);
       const has = list.some((l) => l.points.length);
       chart.empty(has ? null : "No data in this range");
       chart.setLines(list, { from: data.from, to: data.to, step: data.step });
     }
-    const requests = count("requests");
-    await drawMap(data.tops.find((t) => t.key === "country")?.items ?? [], requests);
-    const list = (top: Traffic["tops"][number]) =>
-      barList(
-        top.title,
-        top.key,
-        top.items
-          .map((i) => ({ value: i.value, label: top.key === "country" ? countryName(i.value) : i.value, hits: Number(i.hits) }))
-          .sort((a, b) => b.hits - a.hits || a.label.localeCompare(b.label)),
-        requests,
-        picked.get(top.key),
-      );
-    const proxy = (i: Top) => {
-      const where = i.service?.endsWith(".service") ? i.service.slice(0, -8) : i.value;
-      return host.value ? where : `${hosts.get(i.host ?? "") ?? i.host} ${where}`;
-    };
-    fill(countries, list(data.tops.find((t) => t.key === "country")!));
-    const share = (top: Traffic["tops"][number]) => {
-      const ranks: Record<string, number> = {};
-      const items = top.items.map((i, n) => {
-        const label = top.key === "name" ? proxy(i) : i.value;
-        const kind = label[0]!;
-        const color = top.key === "status" ? statusColor(label, (ranks[kind] = (ranks[kind] ?? -1) + 1)) : SHARES[n % SHARES.length]!;
-        return { label, hits: Number(i.hits), color };
-      });
-      return donut(top.title, items, requests);
-    };
-    fill(tops, data.tops
-      .filter((top) => top.key !== "country" && top.items.length)
-      .map((top) => (["status", "method", "name"].includes(top.key) ? share(top) : list(top)))
-      .join(""));
-    fill(busiest, data.hours.length ? heatmap(data.hours) : "");
+    world ??= worldMap(part(".history-map"), countryName, fail, (code) => toggle("country", code));
+    await world(new Map(data.countries.map((i) => [i.value, Number(i.hits)])));
+  };
+
+  const loadTraffic = async (from: number, to: number, signal: AbortSignal, auto: boolean) => {
+    const step = STEPS.find((s) => s >= (to - from) / 90) ?? 86400;
+    const query = new URLSearchParams({ ...params(from, to), step: String(step), top: String(top) });
+    const response = await fetch(`/traffic?${query}`, { signal, credentials: "same-origin" });
+    if (!response.ok) throw new Error(await apiError(response));
+    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    const next = page.getElementById("history-traffic");
+    if (!next) throw new Error("Traffic could not be loaded");
+    const failed = next.querySelector("[data-history-error]:not([hidden])");
+    if (failed) throw new Error(failed.textContent ?? "");
+    if (held(auto)) return;
+    for (const selector of [".history-stats", ".history-busy", ".history-countries", ".history-geo p", ".history-tops"]) {
+      morph(part(selector), next.querySelector(selector)!);
+    }
+    fillNames([...next.querySelector<HTMLSelectElement>("[data-history-name]")!.options].slice(1).map((o) => o.value));
+    await draw(next);
   };
 
   const fail = (e: Error) => {
@@ -416,10 +339,9 @@ function mount(root: HTMLElement) {
     stale = false;
     const [from, to] = span();
     try {
-      await Promise.all([
-        fillNames(from, to, current.signal),
-        traffic ? loadTraffic(from, to, current.signal, auto) : loadSearch(from, to, current.signal, auto),
-      ]);
+      await (traffic
+        ? loadTraffic(from, to, current.signal, auto)
+        : Promise.all([loadNames(from, to, current.signal), loadSearch(from, to, current.signal, auto)]));
       error.hidden = true;
     } catch (e) {
       if (!current.signal.aborted) fail(e as Error);
@@ -472,7 +394,7 @@ function mount(root: HTMLElement) {
 
   const set = (next: RangeExpr) => {
     range = next;
-    picker.setRange(next);
+    picker?.setRange(next);
     void load();
   };
 
@@ -483,14 +405,16 @@ function mount(root: HTMLElement) {
     set({ from: formatAbs(Math.floor(end - length * factor)), to: formatAbs(Math.ceil(end)) });
   };
 
-  picker.onRange = set;
-  picker.onShift = (dir) => move(1, dir / 2);
-  picker.onZoomOut = () => move(2, 0);
-  picker.onNow = () => void load();
-  picker.onRefresh = (mode) => {
-    refresh = mode;
-    if (mode !== "off") void load();
-  };
+  if (picker) {
+    picker.onRange = set;
+    picker.onShift = (dir) => move(1, dir / 2);
+    picker.onZoomOut = () => move(2, 0);
+    picker.onNow = () => void load();
+    picker.onRefresh = (mode) => {
+      refresh = mode;
+      if (mode !== "off") void load();
+    };
+  }
   root.addEventListener(
     "change",
     (event) => {
@@ -507,9 +431,13 @@ function mount(root: HTMLElement) {
     { signal: life.signal },
   );
 
-  if (traffic) buildTraffic();
-  else buildSearch();
-  void load();
+  loadedAt = seconds();
+  if (traffic) {
+    hydrateTraffic();
+    void draw(root).catch((e) => fail(e as Error));
+  } else {
+    hydrateSearch();
+  }
 
   const following = () => !document.hidden && refresh !== "off" && isNow(range.to) && (traffic || pin.checked);
 
@@ -526,12 +454,12 @@ function mount(root: HTMLElement) {
     clearInterval(timer);
     clearTimeout(typing);
     abort?.abort();
-    picker.destroy();
+    picker?.destroy();
   };
   stops.set(root, stop);
 
   const timer = window.setInterval(() => {
-    if (!picker.el.isConnected) {
+    if (!root.isConnected) {
       stop();
       return;
     }

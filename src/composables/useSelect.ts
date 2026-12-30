@@ -11,6 +11,7 @@ let closeOpen: (() => void) | null = null;
 function enhance(select: HTMLSelectElement) {
   if (select.dataset.enhanced) return;
   select.dataset.enhanced = "1";
+  if (select.hasAttribute("data-multiple")) select.multiple = true;
   const wrap = document.createElement("div");
   wrap.className = `select ${select.dataset.select ?? ""}`.trim();
   select.parentNode!.insertBefore(wrap, select);
@@ -26,8 +27,12 @@ function enhance(select: HTMLSelectElement) {
   const labelEl = button.querySelector<HTMLElement>(".select-label")!;
   if (select.hasAttribute("data-mid-label")) labelEl.dataset.mid = "";
 
+  const picked = () => new Set([...select.selectedOptions].map((o) => o.value).filter(Boolean));
+
   const label = () => {
-    labelEl.textContent = select.selectedOptions[0]?.textContent ?? "";
+    const many = picked();
+    const one = select.multiple ? ([...select.selectedOptions].find((o) => o.value) ?? select.options[0]) : select.selectedOptions[0];
+    labelEl.textContent = select.multiple && many.size > 1 ? `${many.size} selected` : (one?.textContent ?? "");
     button.disabled = select.disabled || select.options.length === 0;
   };
   Object.defineProperty(select, "value", {
@@ -77,7 +82,25 @@ function enhance(select: HTMLSelectElement) {
     if (closeOpen === close) closeOpen = null;
   };
 
+  const isOn = (value: string, on: boolean) => {
+    if (!select.multiple) return on;
+    return value ? picked().has(value) : !picked().size;
+  };
+
+  const toggle = (values: string[]) => {
+    const on = !values.every((v) => picked().has(v));
+    const all = values.length === 1 && !values[0];
+    for (const o of select.options) {
+      if (all || !o.value) o.selected = false;
+      else if (values.includes(o.value)) o.selected = on;
+    }
+    label();
+    for (const el of menu?.querySelectorAll<HTMLElement>(".select-option") ?? []) el.setAttribute("aria-selected", String(isOn(el.dataset.value!, false)));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
   const choose = (value: string) => {
+    if (select.multiple) return toggle([value]);
     close();
     button.focus();
     if (value === VALUE.get!.call(select)) return;
@@ -87,7 +110,7 @@ function enhance(select: HTMLSelectElement) {
   };
 
   const option = (o: HTMLOptionElement) =>
-    `<div class="select-option" role="option" data-value="${escapeHtml(o.value)}" aria-selected="${o.selected}">${escapeHtml(o.textContent ?? "")}</div>`;
+    `<div class="select-option" role="option" data-value="${escapeHtml(o.value)}" aria-selected="${isOn(o.value, o.selected)}">${escapeHtml(o.textContent ?? "")}</div>`;
 
   const place = () => {
     if (!menu) return;
@@ -181,6 +204,7 @@ function enhance(select: HTMLSelectElement) {
     menu = document.createElement("div");
     menu.className = "select-menu";
     menu.setAttribute("role", "listbox");
+    if (select.multiple) menu.setAttribute("aria-multiselectable", "true");
     if (!IOS) menu.setAttribute("popover", "manual");
     menu.innerHTML = `<input type="search" class="select-search" size="1" placeholder="Search" aria-label="Search options" autocomplete="off" spellcheck="false"><div class="select-list">${html}</div><p class="select-none muted" hidden>No matches</p>`;
     wrap.appendChild(menu);
@@ -205,7 +229,12 @@ function enhance(select: HTMLSelectElement) {
     });
     menu.addEventListener("click", (event) => {
       const el = (event.target as HTMLElement).closest<HTMLElement>(".select-option");
-      if (el) choose(el.dataset.value!);
+      if (el) return choose(el.dataset.value!);
+      const group = (event.target as HTMLElement).closest<HTMLElement>(".select-group");
+      if (!group || !select.multiple) return;
+      const values: string[] = [];
+      for (let next = group.nextElementSibling as HTMLElement | null; next?.matches(".select-option"); next = next.nextElementSibling as HTMLElement | null) values.push(next.dataset.value!);
+      toggle(values);
     });
     menu.addEventListener("mousemove", (event) => {
       const el = (event.target as HTMLElement).closest<HTMLElement>(".select-option");

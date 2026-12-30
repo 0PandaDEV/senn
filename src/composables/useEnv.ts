@@ -65,8 +65,14 @@ function format(key: string, value: string, quote: "" | '"' | "'", prefix: strin
   return `${prefix}${key}=${value}`;
 }
 
+const mounted = new WeakMap<HTMLElement, AbortController>();
+
 function mount(el: HTMLElement) {
   el.dataset.bound = "1";
+  mounted.get(el)?.abort();
+  const life = new AbortController();
+  mounted.set(el, life);
+  const { signal } = life;
   const agent = el.dataset.agent!;
   const stack = el.dataset.stack!;
   const dir = el.dataset.dir ?? stack;
@@ -85,30 +91,6 @@ function mount(el: HTMLElement) {
   const envKey = `env:${agent}/${envPath}`;
   const fileKey = (path: string) => `file:${agent}/${stack}/${path}`;
 
-  el.classList.add("env");
-  el.innerHTML = `
-    <div class="env-head">
-      <div class="env-path"><code data-mid>${escapeHtml(dir)}/.env</code></div>
-      <div class="env-actions">
-        <button type="button" class="button" data-env-add>Add variable</button>
-        <button type="button" class="button" data-env-save disabled>Save</button>
-        <button type="button" class="button primary" data-env-apply title="Save pending changes and run compose up">Redeploy</button>
-      </div>
-    </div>
-    <div class="env-missing" hidden></div>
-    <div class="env-split">
-      <div class="env-file">
-        <div class="env-file-head">
-          <select class="env-file-pick" data-select="env-file-select" data-mid-label aria-label="File"></select>
-          <span class="files-dirty" title="Unsaved changes" aria-label="Unsaved changes" hidden></span>
-          <button type="button" class="button" data-env-file-save disabled>Save file</button>
-        </div>
-        <div class="env-editor"></div>
-      </div>
-      <div class="env-vars">
-        <div class="env-rows"></div>
-      </div>
-    </div>`;
   const body = el.querySelector<HTMLElement>(".env-rows")!;
   const missing = el.querySelector<HTMLElement>(".env-missing")!;
   const save = el.querySelector<HTMLButtonElement>("[data-env-save]")!;
@@ -240,9 +222,9 @@ function mount(el: HTMLElement) {
 
   async function load() {
     let content = "";
+    exists = true;
     try {
       content = (await fetchJson<{ content: string }>(`/api/hosts/${agent}/file?path=${encodeURIComponent(envPath)}`)).content;
-      exists = true;
     } catch (e) {
       if (!/No such file|not found/i.test((e as Error).message)) {
         body.innerHTML = `<div class="banner bad">${escapeHtml((e as Error).message)}</div>`;
@@ -380,7 +362,7 @@ function mount(el: HTMLElement) {
     if (current === path) editor.value = detail.content;
     refresh();
   };
-  document.addEventListener("senn:saved", onSaved);
+  document.addEventListener("senn:saved", onSaved, { signal });
 
   editor.onInput(() => {
     const file = tree.find((f) => f.path === current);
@@ -404,11 +386,11 @@ function mount(el: HTMLElement) {
     const next = pick.value;
     await fileAuto.flush();
     show(next);
-  });
+  }, { signal });
 
   body.addEventListener("focusout", (event) => {
     if (!body.contains(event.relatedTarget as Node | null)) void varsAuto.flush();
-  });
+  }, { signal });
 
   el.addEventListener("input", (event) => {
     const input = event.target as HTMLInputElement;
@@ -419,7 +401,7 @@ function mount(el: HTMLElement) {
     if (input.classList.contains("env-val")) row.value = input.value;
     remember();
     refresh();
-  });
+  }, { signal });
 
   el.addEventListener("click", async (event) => {
     const t = event.target as HTMLElement;
@@ -453,9 +435,13 @@ function mount(el: HTMLElement) {
       if (fileDirty || dirty) return;
       void window.runJob(`/api/hosts/${agent}/stacks/${encodeURIComponent(stack)}/up`, `${stack} · redeploy`);
     }
-  });
+  }, { signal });
 
-  void Promise.all([load(), loadTree()]).then(refresh);
+  void Promise.all([load(), loadTree()]).then(() => {
+    refresh();
+    delete el.dataset.loading;
+    el.inert = false;
+  });
 }
 
 async function fetchJson<T>(url: string): Promise<T> {

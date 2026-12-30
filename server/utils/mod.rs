@@ -1,6 +1,8 @@
 pub mod access;
 pub mod auth;
+pub mod charts;
 pub mod config;
+pub mod countries;
 pub mod format;
 pub mod geo;
 pub mod http_util;
@@ -12,5 +14,7 @@ pub mod metrics;
 pub mod notify;
 pub mod params;
 pub mod release;
+pub mod report;
 pub mod rollup;
+pub mod snapshot;
 pub mod state;

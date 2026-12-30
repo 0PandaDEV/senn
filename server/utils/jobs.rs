@@ -153,6 +153,10 @@ pub fn dismiss(id: u64) -> bool {
     found
 }
 
+pub fn any() -> bool {
+    JOBS.lock().expect("jobs lock").iter().any(|j| !j.dismissed)
+}
+
 pub fn visible() -> Vec<JobView> {
     let jobs = JOBS.lock().expect("jobs lock");
     let mut shown: Vec<JobView> = jobs

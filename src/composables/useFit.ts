@@ -1,4 +1,4 @@
-const SELECTOR = ".logs, .files, .env-file, .log-picker";
+const SELECTOR = ".logs, .files, .env-file";
 const MOBILE = matchMedia("(max-width: 860px)");
 const BOTTOM = () => (MOBILE.matches ? 16 : 24);
 

@@ -1,3 +1,5 @@
+document.cookie = `senn_tz=${Intl.DateTimeFormat().resolvedOptions().timeZone};path=/;max-age=31536000;samesite=lax`;
+
 const IOS = CSS.supports("-webkit-touch-callout", "none");
 
 function lock() {

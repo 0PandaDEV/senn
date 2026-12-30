@@ -32,6 +32,7 @@
 
     .logs-status {
       flex: 1;
+      white-space: nowrap;
       text-align: right;
       font-size: var(--text-sm);
     }
@@ -54,9 +55,9 @@
       display: flex;
       gap: var(--space-8);
       padding: 0;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
+      white-space: pre;
       tab-size: 2;
+      cursor: pointer;
 
       &:hover {
         background: var(--element);
@@ -77,9 +78,16 @@
         color: var(--src, var(--text-secondary));
       }
 
+      &.open {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
       .message {
         flex: 1;
         min-width: 0;
+        overflow-x: clip;
+        text-overflow: ellipsis;
 
         .hl-time {
           color: var(--text-muted);
@@ -112,10 +120,6 @@
 
 
         &.json {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: baseline;
-          column-gap: var(--space-8);
           color: var(--text-secondary);
 
           .lvl {
@@ -152,6 +156,13 @@
             }
           }
         }
+      }
+
+      &.open .message.json {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        column-gap: var(--space-8);
       }
 
       &.err .message:not(.json) {
@@ -212,7 +223,22 @@
       }
 
       .message {
+        display: -webkit-box;
         flex-basis: 100%;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: clip;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      &.open .message {
+        display: block;
+        -webkit-line-clamp: none;
+      }
+
+      &.open .message.json {
+        display: flex;
       }
     }
   }
@@ -241,6 +267,7 @@
     min-width: 0;
   }
 
+  .history-stats,
   .history-charts,
   .history-geo,
   .history-tops {
@@ -434,7 +461,6 @@
       gap: var(--space-16);
       height: var(--control-h);
       padding: var(--space-8);
-      line-height: 16px;
       border-radius: calc(4px * var(--k));
       background: linear-gradient(to right, color-mix(in srgb, var(--accent) 20%, transparent) var(--share), transparent var(--share));
       cursor: pointer;
@@ -501,6 +527,7 @@
     li {
       height: auto;
       min-height: var(--control-h);
+      line-height: 1rem;
     }
 
     span {
@@ -532,6 +559,7 @@
       display: flex;
       flex: 1 1 10rem;
 
+      > select,
       .select,
       .select-button {
         flex: 1;
