@@ -140,14 +140,6 @@ pub fn newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-pub fn label(channel: &str) -> String {
-    match channel {
-        "nightly" => "latest nightly".into(),
-        "stable" | "" => "latest release".into(),
-        tag => format!("pinned to {tag}"),
-    }
-}
-
 pub async fn check(agent_id: &str) {
     let Some(record) = state::agent(agent_id).await else {
         return;

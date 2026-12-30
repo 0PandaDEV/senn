@@ -845,6 +845,21 @@ input[type="checkbox"] {
     display: flex;
     justify-content: flex-end;
     gap: var(--space-8);
+
+    &.split {
+      justify-content: space-between;
+    }
+  }
+
+  .field-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: var(--space-16);
+
+    @media (max-width: 600px) {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 }
 

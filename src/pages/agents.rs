@@ -12,20 +12,8 @@ use crate::{
         icon::{Icon, icon},
     },
     layouts::shell::shell,
-    server::utils::{format::ago, hub, logs, release, state},
+    server::utils::{format::ago, hub, release, state},
 };
-
-fn next_run(expr: &str) -> String {
-    let Ok(cron) = crate::cron::Cron::parse(expr) else {
-        return "invalid schedule".into();
-    };
-    let now = jiff::ZonedDateTime::now();
-    match cron.next_after(&now) {
-        Some(next) if next.date() == now.date() => format!("next {}", next.strftime("%H:%M")),
-        Some(next) => format!("next {}", next.strftime("%b %-d %H:%M")),
-        None => "never runs".into(),
-    }
-}
 
 #[page("/agents", with(meta("Agents · Senn")), with(PageMeta { public: false }))]
 pub async fn agents(cx: &Cx) -> Result<impl View> {
@@ -79,9 +67,9 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                         <p>"Add one for every host you want to manage, including the machine this panel runs on."</p>
                     </section>
                 } else {
-                    <div class="table-wrap"><table class="table" data-minor="3 4">
+                    <div class="table-wrap"><table class="table" data-minor="3">
                         <thead>
-                            <tr><th>"Name"</th><th>"Status"</th><th>"Host"</th><th>"Updates"</th><th></th></tr>
+                            <tr><th>"Name"</th><th>"Status"</th><th>"Version"</th><th></th></tr>
                         </thead>
                         <tbody>
                             for a in list {
@@ -101,46 +89,23 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                                         }
                                     </td>
                                     <td class="muted">
-                                        if let Some(info) = a.info.clone() {
-                                            (info.hostname) " · agent " (info.version)
-                                            if let Some(d) = info.docker {
-                                                " · docker " (d)
-                                            }
-                                            if let Some(t) = behind.clone() {
-                                                " "
-                                                <span class="pill warn" title=(format!("{t} is available"))><i></i>(t.clone())</span>
-                                            }
-                                        } else {
+                                        if running.is_empty() {
                                             "—"
+                                        } else {
+                                            (running.clone())
                                         }
-                                    </td>
-                                    <td class="muted">
-                                        "images: " (a.config.update_cron.clone()) " · " (next_run(&a.config.update_cron)) " · "
-                                        match a.config.policy_default() {
-                                            "auto" => "updates automatically",
-                                            "off" => "updates ignored",
-                                            _ => "notifies only",
+                                        if let Some(t) = behind.clone() {
+                                            " "
+                                            <span class="pill warn" title=(format!("{t} is available"))><i></i>(t)</span>
                                         }
-                                        <div class="sub">
-                                            "agent: " (release::label(&a.config.channel))
-                                            if a.config.self_update {
-                                                " · " (a.config.self_update_cron.clone()) " · " (next_run(&a.config.self_update_cron))
-                                            } else {
-                                                " · manual"
-                                            }
-                                        </div>
                                     </td>
                                     <td><div class="row-actions">
                                         if online && behind.is_some() {
                                             job_button(url: format!("/api/agents/{}/upgrade", a.id), title: format!("Update agent {}", a.name), label: "Update", glyph: Icon::Update, text: true)
                                         }
-                                        <button type="button" class="button" data-edit-agent=(a.id.clone()) data-channel=(a.config.channel.clone()) data-self-update=(if a.config.self_update { "on" } else { "off" }) data-name=(a.name.clone()) data-policy=(a.config.policy_default()) data-update-cron=(a.config.update_cron.clone()) data-self-update-cron=(a.config.self_update_cron.clone()) data-collect-logs=(if a.config.collect_logs { "on" } else { "off" }) data-address=(a.address.clone().unwrap_or_default()) data-detected=(a.info.as_ref().and_then(|i| i.address.clone()).unwrap_or_default())>
+                                        <button type="button" class="button" data-edit-agent=(a.id.clone()) data-channel=(a.config.channel.clone()) data-self-update=(if a.config.self_update { "on" } else { "off" }) data-name=(a.name.clone()) data-policy=(a.config.policy_default()) data-update-cron=(a.config.update_cron.clone()) data-self-update-cron=(a.config.self_update_cron.clone()) data-address=(a.address.clone().unwrap_or_default()) data-detected=(a.info.as_ref().and_then(|i| i.address.clone()).unwrap_or_default())>
                                             icon(name: Icon::Pencil)
                                             <span>"Edit"</span>
-                                        </button>
-                                        <button type="button" class="button" data-token-agent=(a.id.clone())>
-                                            icon(name: Icon::Refresh)
-                                            <span>"New token"</span>
                                         </button>
                                         <button type="button" class="button danger icon-only" data-api=(format!("/api/agents/{}/delete", a.id)) data-reload="" data-confirm=(format!("Remove agent {}? The host keeps running, it just loses its connection to this panel.", a.name))>
                                             icon(name: Icon::Trash)
@@ -169,47 +134,49 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                     </div>
                 </dialog>
 
-                <dialog id="edit-agent" class="dialog">
+                <dialog id="edit-agent" class="dialog wide">
                     <div class="dialog-body">
                         <form data-agent-edit="">
                             <h2>"Agent settings"</h2>
                             <input type="hidden" name="id">
-                            <label class="field">
-                                <span>"Name"</span>
-                                <input name="name" required=(true)>
-                            </label>
-                            <label class="field">
-                                <span>"Address for port links " <small>"optional, host name or IP your browser can reach"</small></span>
-                                <input name="address" placeholder="detected automatically" autocomplete="off">
-                            </label>
+                            <div class="field-row">
+                                <label class="field">
+                                    <span>"Name"</span>
+                                    <input name="name" required=(true)>
+                                </label>
+                                <label class="field">
+                                    <span>"Address " <small>"for port links"</small></span>
+                                    <input name="address" placeholder="detected automatically" autocomplete="off">
+                                </label>
+                            </div>
                             <div class="dialog-section">
-                                <h3>"Agent"</h3>
-                                <p>"The senn-agent binary on this host."</p>
+                                <h3>"Agent updates"</h3>
+                            </div>
+                            <div class="field-row">
+                                <label class="field">
+                                    <span>"Version"</span>
+                                    <select name="channel" data-select="">
+                                        <option value="stable">"Latest release"</option>
+                                        <option value="nightly">"Latest nightly"</option>
+                                        for r in releases.iter().filter(|r| r.tag != "nightly").take(40) {
+                                            <option value=(r.tag.clone())>(format!("Pin to {}", r.tag))</option>
+                                        }
+                                    </select>
+                                </label>
+                                <label class="field">
+                                    <span>"Install"</span>
+                                    <select name="selfUpdate" data-select="">
+                                        <option value="on">"Automatically"</option>
+                                        <option value="off">"Manually"</option>
+                                    </select>
+                                </label>
                             </div>
                             <label class="field">
-                                <span>"Version"</span>
-                                <select name="channel" data-select="">
-                                    <option value="stable">"Latest release"</option>
-                                    <option value="nightly">"Latest nightly"</option>
-                                    for r in releases.iter().filter(|r| r.tag != "nightly").take(40) {
-                                        <option value=(r.tag.clone())>(format!("Pin to {}", r.tag))</option>
-                                    }
-                                </select>
-                            </label>
-                            <label class="field">
-                                <span>"Install agent updates"</span>
-                                <select name="selfUpdate" data-select="">
-                                    <option value="on">"Automatically"</option>
-                                    <option value="off">"Manually, with the Update button"</option>
-                                </select>
-                            </label>
-                            <label class="field">
-                                <span>"Agent update schedule " <small>"cron, server time"</small></span>
+                                <span>"Schedule " <small>"server time"</small></span>
                                 <input name="selfUpdateCron" data-cron="" placeholder="0 4 * * *" autocomplete="off" spellcheck="false" required=(true)>
                             </label>
                             <div class="dialog-section">
-                                <h3>"Containers"</h3>
-                                <p>"Image updates for the stacks on this host. Single stacks and services can override this."</p>
+                                <h3>"Image updates"</h3>
                             </div>
                             <label class="field">
                                 <span>"When a newer image is found"</span>
@@ -220,23 +187,14 @@ pub async fn agents(cx: &Cx) -> Result<impl View> {
                                 </select>
                             </label>
                             <label class="field">
-                                <span>"Image check schedule " <small>"cron, host time"</small></span>
+                                <span>"Schedule " <small>"host time"</small></span>
                                 <input name="updateCron" data-cron="" placeholder="0 */6 * * *" autocomplete="off" spellcheck="false" required=(true)>
                             </label>
-                            if logs::enabled() {
-                                <div class="dialog-section">
-                                    <h3>"Logs"</h3>
-                                    <p>"Stored logs can contain secrets, anyone signed in to the panel can read them."</p>
-                                </div>
-                                <label class="field">
-                                    <span>"Container and host logs"</span>
-                                    <select name="collectLogs" data-select="">
-                                        <option value="on">"Send to this panel"</option>
-                                        <option value="off">"Keep on the host"</option>
-                                    </select>
-                                </label>
-                            }
-                            <div class="dialog-actions">
+                            <div class="dialog-actions split">
+                                <button type="button" class="button" data-token-agent="">
+                                    icon(name: Icon::Refresh)
+                                    "New token"
+                                </button>
                                 <button type="submit" class="button primary">"Done"</button>
                             </div>
                         </form>
